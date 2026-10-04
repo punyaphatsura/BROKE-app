@@ -44,6 +44,8 @@ struct AddTransactionView: View {
         var amount: String = ""
         var category: ExpenseCategory = .others
         var note: String = ""
+        /// nil shows and saves as the parent's date.
+        var date: Date? = nil
     }
     
     // For custom date picker
@@ -127,10 +129,25 @@ struct AddTransactionView: View {
                             }
                         }
 
-                        // Note Field — flexible middle
-                        TextField("Note...", text: $draft.note)
-                            .textFieldStyle(.plain)
-                            .foregroundColor(theme.textPrimary)
+                        // Note + date — flexible middle
+                        VStack(alignment: .leading, spacing: 2) {
+                            TextField("Note...", text: $draft.note)
+                                .textFieldStyle(.plain)
+                                .foregroundColor(theme.textPrimary)
+
+                            DatePicker(
+                                "",
+                                selection: Binding(
+                                    get: { draft.date ?? date },
+                                    set: { draft.date = $0 }
+                                ),
+                                displayedComponents: .date
+                            )
+                            .labelsHidden()
+                            .datePickerStyle(.compact)
+                            .scaleEffect(0.85, anchor: .leading)
+                            .opacity(draft.date == nil ? 0.5 : 1)
+                        }
 
                         // Amount Field — fixed right
                         TextField("0", text: $draft.amount)
@@ -255,7 +272,7 @@ struct AddTransactionView: View {
                     }
                     draftSubTransactions = results.map {
                         let amtStr = $0.amount == $0.amount.rounded(.towardZero) ? String(Int($0.amount)) : String($0.amount)
-                        return DraftSubTransaction(amount: amtStr, category: $0.category, note: $0.note)
+                        return DraftSubTransaction(amount: amtStr, category: $0.category, note: $0.note, date: $0.date)
                     }
                     handleDraftChange()
                     showSubTextInput = false
@@ -288,7 +305,7 @@ struct AddTransactionView: View {
 
         // Handle SubTransactions
         if let subs = transaction.subTransactions {
-            draftSubTransactions = subs.map { DraftSubTransaction(amount: String($0.amount), category: $0.categoryId, note: $0.note) }
+            draftSubTransactions = subs.map { DraftSubTransaction(amount: String($0.amount), category: $0.categoryId, note: $0.note, date: $0.date) }
             // Only add empty row if there is remaining amount
             let subTotal = subs.reduce(0) { $0 + $1.amount }
             if subTotal < (Double(amount) ?? 0.0) {
@@ -309,7 +326,7 @@ struct AddTransactionView: View {
         let finalSubs: [SubTransaction]? = {
              let valid = draftSubTransactions.compactMap { draft -> SubTransaction? in
                  guard let val = Double(draft.amount), val > 0 else { return nil }
-                 return SubTransaction(amount: val, categoryId: draft.category, note: draft.note)
+                 return SubTransaction(amount: val, categoryId: draft.category, note: draft.note, date: draft.date)
              }
              return valid.isEmpty ? nil : valid
         }()
