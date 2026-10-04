@@ -22,12 +22,12 @@ struct AnalyticsView: View {
         let calendar = Calendar.current
         let year = calendar.component(.year, from: date)
         let month = calendar.component(.month, from: date)
-        let filtered = transactionStore.getAllTransactions().filter {
+        // Flatten first so a sub-transaction counts in the month of its own date
+        return flattenTransactions(transactionStore.getAllTransactions()).filter {
             let tYear = calendar.component(.year, from: $0.date)
             let tMonth = calendar.component(.month, from: $0.date)
             return tYear == year && tMonth == month
         }
-        return flattenTransactions(filtered)
     }
     
     private var currentMonthTransactions: [Transaction] {
@@ -82,7 +82,7 @@ struct AnalyticsView: View {
 
                 // 2. Am I spending more or less lately?
                 ExpenseTrendChart(
-                    transactions: transactionStore.getAllTransactions(),
+                    transactions: flattenTransactions(transactionStore.getAllTransactions()),
                     currentDate: currentDate
                 )
 
@@ -650,7 +650,7 @@ struct CategoryPerformanceList: View {
 
     private var rows: [CategoryPerf] {
         let calendar = Calendar.current
-        let allExpense = transactionStore.getAllTransactions().filter { $0.type == .expense }
+        let allExpense = flattenTransactions(transactionStore.getAllTransactions().filter { $0.type == .expense })
         // Pre-compute year*100+month key for each transaction once (single Calendar pass)
         let keyedExpense: [(key: Int, tx: Transaction)] = allExpense.map { tx in
             let c = calendar.dateComponents([.year, .month], from: tx.date)
@@ -660,7 +660,7 @@ struct CategoryPerformanceList: View {
         for date in previous3Months {
             let c = calendar.dateComponents([.year, .month], from: date)
             let key = (c.year ?? 0) * 100 + (c.month ?? 0)
-            monthBuckets[key] = flattenTransactions(keyedExpense.filter { $0.key == key }.map(\.tx))
+            monthBuckets[key] = keyedExpense.filter { $0.key == key }.map(\.tx)
         }
 
         let grouped = Dictionary(grouping: currentTransactions, by: { $0.categoryId ?? .others })
@@ -1023,6 +1023,7 @@ fileprivate func flattenTransactions(_ transactions: [Transaction]) -> [Transact
                 newT.id = UUID() // Unique ID for analytics list
                 newT.amount = sub.amount
                 newT.categoryId = sub.categoryId
+                newT.date = sub.date ?? t.date
                 newT.subTransactions = nil // Avoid recursion
                 result.append(newT)
             }
