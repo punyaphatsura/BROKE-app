@@ -151,15 +151,18 @@ struct SubTransaction: Identifiable, Codable {
     var amount: Double
     var categoryId: ExpenseCategory
     var note: String = ""
+    /// nil means the sub-transaction shares the parent transaction's date.
+    var date: Date? = nil
 
-    init(amount: Double, categoryId: ExpenseCategory, note: String = "") {
+    init(amount: Double, categoryId: ExpenseCategory, note: String = "", date: Date? = nil) {
         self.amount = amount
         self.categoryId = categoryId
         self.note = note
+        self.date = date
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, amount, categoryId, note
+        case id, amount, categoryId, note, date
     }
 
     init(from decoder: Decoder) throws {
@@ -168,6 +171,7 @@ struct SubTransaction: Identifiable, Codable {
         amount = try container.decode(Double.self, forKey: .amount)
         categoryId = try container.decode(ExpenseCategory.self, forKey: .categoryId)
         note = (try? container.decode(String.self, forKey: .note)) ?? ""
+        date = try container.decodeIfPresent(Date.self, forKey: .date)
     }
 }
 
