@@ -65,6 +65,23 @@ struct CSVExportServiceTests {
         let rows = CSVExportService().generateCSV(transactions: [t]).components(separatedBy: "\n")
         #expect(rows[1].hasSuffix(",Food|10.00|a b c"))
     }
+
+    @Test func subWithDate_writesFourthPart() {
+        let t = Transaction(
+            amount: 249,
+            description: "Card",
+            date: makeDate(2026, 10, 1, 9, 0),
+            type: .expense,
+            source: .manual,
+            categoryId: .shopping,
+            subTransactions: [
+                SubTransaction(amount: 249, categoryId: .shopping, note: "spotify", date: makeDate(2026, 9, 30, 0, 0)),
+                SubTransaction(amount: 55, categoryId: .food, note: "matcha"),
+            ]
+        )
+        let rows = CSVExportService().generateCSV(transactions: [t]).components(separatedBy: "\n")
+        #expect(rows[1].hasSuffix(",Shopping|249.00|spotify|2026-09-30;Food|55.00|matcha"))
+    }
 }
 
 struct CSVImportServiceTests {
@@ -194,6 +211,34 @@ struct CSVImportServiceTests {
         #expect(subs.count == 2)
         #expect(subs[0].amount == 150 && subs[0].categoryId == .food && subs[0].note == "Noodles")
         #expect(subs[1].amount == 100 && subs[1].categoryId == .shopping && subs[1].note == "")
+    }
+
+    @Test func roundTrip_preservesSubTransactionDate() {
+        let original = Transaction(
+            amount: 304,
+            description: "Card",
+            date: makeDate(2026, 10, 1, 9, 0),
+            type: .expense,
+            source: .manual,
+            categoryId: .shopping,
+            subTransactions: [
+                SubTransaction(amount: 249, categoryId: .shopping, note: "spotify", date: makeDate(2026, 9, 30, 0, 0)),
+                SubTransaction(amount: 55, categoryId: .food, note: "matcha"),
+            ]
+        )
+        let csv = CSVExportService().generateCSV(transactions: [original])
+        let subs = service.parseBrokeCSV(content: csv).first?.subTransactions ?? []
+        #expect(subs.count == 2)
+        let c = gregorianComponents(subs[0].date!)
+        #expect(c.year == 2026 && c.month == 9 && c.day == 30)
+        #expect(subs[1].date == nil)
+        #expect(subs[1].note == "matcha")
+    }
+
+    @Test func parseBroke_subDateBuddhistYear_convertsToGregorian() {
+        let csv = "Date,Time,Type,Category,Amount,Note,Sender,Receiver,Bank,RefID,Annual,SubTransactions\n2026-10-01,09:00,Expense,Food,10.00,x,-,-,-,-,No,Food|10.00|a|2569-09-30\n"
+        let subs = service.parseBrokeCSV(content: csv).first?.subTransactions ?? []
+        #expect(gregorianComponents(subs[0].date!).year == 2026)
     }
 
     // MARK: - Meow Jod format still parses

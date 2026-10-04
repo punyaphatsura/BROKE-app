@@ -54,7 +54,7 @@ class CSVExportService {
             let bank = cleanString(transaction.bank?.rawValue ?? "-")
             let refId = cleanString(transaction.refId ?? "-")
             let annual = transaction.isAnnual ? "Yes" : "No"
-            let subs = cleanString(encodeSubTransactions(transaction.subTransactions))
+            let subs = cleanString(encodeSubTransactions(transaction.subTransactions, dateFormatter: dateFormatter))
 
             let line = "\(date),\(time),\(typeStr),\(categoryStr),\(amount),\(note),\(sender),\(receiver),\(bank),\(refId),\(annual),\(subs)\n"
             csvString.append(line)
@@ -63,16 +63,19 @@ class CSVExportService {
         return csvString
     }
 
-    /// Encodes sub-transactions as `Category|Amount|Note;Category|Amount|Note` so a transaction stays on one row.
+    /// Encodes sub-transactions as `Category|Amount|Note[|yyyy-MM-dd];...` so a transaction stays on one row.
+    /// The date part is only written when the sub-transaction has its own date.
     /// `|` and `;` inside a note are replaced with spaces since they act as delimiters.
-    private func encodeSubTransactions(_ subs: [SubTransaction]?) -> String {
+    private func encodeSubTransactions(_ subs: [SubTransaction]?, dateFormatter: DateFormatter) -> String {
         guard let subs = subs, !subs.isEmpty else { return "" }
         return subs.map { sub in
             let note = sub.note
                 .replacingOccurrences(of: "|", with: " ")
                 .replacingOccurrences(of: ";", with: " ")
                 .replacingOccurrences(of: "\n", with: " ")
-            return "\(sub.categoryId.displayName)|\(String(format: "%.2f", sub.amount))|\(note)"
+            let base = "\(sub.categoryId.displayName)|\(String(format: "%.2f", sub.amount))|\(note)"
+            guard let date = sub.date else { return base }
+            return "\(base)|\(dateFormatter.string(from: date))"
         }.joined(separator: ";")
     }
 
