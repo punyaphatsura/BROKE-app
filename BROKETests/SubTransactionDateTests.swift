@@ -112,4 +112,65 @@ struct SubTransactionLineParserTests {
         #expect(results.map { $0.note } == ["spotify", "กะเพรา"])
         #expect(ymd(results[0].date) == [2026, 9, 30])
     }
+
+    @Test func joinGeminiResults_usesLocalAmountNotGemini() {
+        let lines = SlipExtractionService.parseSubTransactionLines("1/10/2026\tอาหาร\tมัทฉะ\t34.50")
+        let json: [[String: Any]] = [["index": 1, "category": "food", "amount": 34, "note": "มัทฉะ"]]
+        let results = SlipExtractionService.joinGeminiResults(json, lines: lines)
+        #expect(results.first?.amount == 34.5)
+    }
+
+    @Test func joinGeminiResults_acceptsStringIndex() {
+        let lines = SlipExtractionService.parseSubTransactionLines("30/9/2026\tฟุ่มเฟือย\tspotify\t249")
+        let json: [[String: Any]] = [["index": "1", "category": "entertainment", "amount": 249, "note": "spotify"]]
+        let results = SlipExtractionService.joinGeminiResults(json, lines: lines)
+        #expect(results.count == 1)
+        #expect(ymd(results.first?.date) == [2026, 9, 30])
+    }
+
+    @Test func joinGeminiResults_missingIndex_fallsBackToPosition() {
+        let lines = SlipExtractionService.parseSubTransactionLines("30/9/2026\tฟุ่มเฟือย\tspotify\t249\n1/10/2026\tอาหาร\tกะเพรา\t34")
+        let json: [[String: Any]] = [
+            ["category": "entertainment", "amount": 249, "note": "spotify"],
+            ["category": "food", "amount": 34, "note": "กะเพรา"],
+        ]
+        let results = SlipExtractionService.joinGeminiResults(json, lines: lines)
+        #expect(results.map { $0.category } == [.entertainment, .food])
+        #expect(ymd(results[0].date) == [2026, 9, 30])
+        #expect(ymd(results[1].date) == [2026, 10, 1])
+    }
+
+    @Test func joinGeminiResults_missingIndex_countMismatch_dropsAll() {
+        let lines = SlipExtractionService.parseSubTransactionLines("30/9/2026\tฟุ่มเฟือย\tspotify\t249\n1/10/2026\tอาหาร\tกะเพรา\t34")
+        let json: [[String: Any]] = [["category": "food", "amount": 34, "note": "กะเพรา"]]
+        #expect(SlipExtractionService.joinGeminiResults(json, lines: lines).isEmpty)
+    }
+}
+
+struct FlattenTransactionsTests {
+
+    @Test func subWithOwnDate_landsInItsOwnMonth() {
+        let parent = Transaction(
+            amount: 304,
+            description: "Card",
+            date: gregorianDate(2026, 10, 1),
+            type: .expense,
+            source: .manual,
+            categoryId: .shopping,
+            subTransactions: [
+                SubTransaction(amount: 249, categoryId: .shopping, note: "spotify", date: gregorianDate(2026, 9, 30)),
+                SubTransaction(amount: 55, categoryId: .food, note: "matcha"),
+            ]
+        )
+        let flat = flattenTransactions([parent])
+        #expect(flat.count == 2)
+        #expect(ymd(flat[0].date) == [2026, 9, 30])
+        #expect(flat[0].amount == 249)
+        #expect(ymd(flat[1].date) == [2026, 10, 1])
+        #expect(flat[1].amount == 55)
+
+        let calendar = Calendar.current
+        let september = flat.filter { calendar.component(.month, from: $0.date) == 9 }
+        #expect(september.map(\.amount) == [249])
+    }
 }

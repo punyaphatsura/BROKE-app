@@ -380,6 +380,7 @@ class SlipExtractionService: ObservableObject {
 
     /// Matches Gemini's JSON elements back to the pasted lines by their echoed `index`, so a dropped
     /// or reordered element can never move a date onto the wrong item. Output follows line order.
+    /// If no element has a readable index, falls back to matching by position when the counts match.
     static func joinGeminiResults(_ json: [[String: Any]], lines: [SubTransactionLine]) -> [(category: ExpenseCategory, amount: Double, note: String, date: Date?)] {
         let categoryMap: [String: ExpenseCategory] = [
             "food": .food, "transport": .transport, "accommodation": .accommodation,
@@ -389,23 +390,38 @@ class SlipExtractionService: ObservableObject {
             "insurance": .insurance, "bills": .bills, "family": .family, "others": .others,
         ]
 
+        func readIndex(_ item: [String: Any]) -> Int? {
+            if let i = item["index"] as? Int { return i }
+            if let d = item["index"] as? Double { return Int(d) }
+            if let s = item["index"] as? String {
+                return Int(s.trimmingCharacters(in: .whitespaces))
+            }
+            return nil
+        }
+
         var byIndex: [Int: [String: Any]] = [:]
+        var anyReadableIndex = false
         for item in json {
-            if let index = (item["index"] as? Int) ?? (item["index"] as? Double).map(Int.init) {
+            if let index = readIndex(item) {
+                anyReadableIndex = true
                 byIndex[index] = item
             }
         }
 
-        return lines.compactMap { line in
-            guard let item = byIndex[line.index],
-                  let key = item["category"] as? String,
+        func build(_ line: SubTransactionLine, _ item: [String: Any]) -> (category: ExpenseCategory, amount: Double, note: String, date: Date?)? {
+            guard let key = item["category"] as? String,
                   let category = categoryMap[key] else { return nil }
-            let amount: Double
-            if let d = item["amount"] as? Double { amount = d }
-            else if let i = item["amount"] as? Int { amount = Double(i) }
-            else { amount = line.amount }
             let note = item["note"] as? String ?? line.place
-            return (category: category, amount: amount, note: note, date: line.date)
+            return (category: category, amount: line.amount, note: note, date: line.date)
+        }
+
+        if !anyReadableIndex && json.count == lines.count {
+            return zip(lines, json).compactMap { line, item in build(line, item) }
+        }
+
+        return lines.compactMap { line in
+            guard let item = byIndex[line.index] else { return nil }
+            return build(line, item)
         }
     }
 
@@ -418,7 +434,7 @@ class SlipExtractionService: ObservableObject {
         }
 
         let structuredLines = lines.map {
-            "[\($0.index)] thai_category=\"\($0.thaiCategory)\" place=\"\($0.place)\" amount=\(Int($0.amount))"
+            "[\($0.index)] thai_category=\"\($0.thaiCategory)\" place=\"\($0.place)\" amount=\($0.amount)"
         }
 
         let prompt = """

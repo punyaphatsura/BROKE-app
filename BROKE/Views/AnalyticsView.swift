@@ -1014,7 +1014,7 @@ struct AnalyticsView_Previews: PreviewProvider {
 }
 
 // MARK: - Helpers
-fileprivate func flattenTransactions(_ transactions: [Transaction]) -> [Transaction] {
+func flattenTransactions(_ transactions: [Transaction]) -> [Transaction] {
     var result: [Transaction] = []
     for t in transactions {
         if let subs = t.subTransactions, !subs.isEmpty {
