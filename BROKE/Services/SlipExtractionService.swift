@@ -10,6 +10,15 @@ import Foundation
 import SwiftUI
 import Vision
 
+/// One pasted sub-transaction line before Gemini maps its category. `index` is 1-based and is echoed back by Gemini.
+struct SubTransactionLine: Equatable {
+    let index: Int
+    let date: Date?
+    let thaiCategory: String
+    let place: String
+    let amount: Double
+}
+
 class SlipExtractionService: ObservableObject {
     @Published var isProcessing = false
     @Published var lastError: String?
@@ -317,28 +326,99 @@ class SlipExtractionService: ObservableObject {
         return newImage
     }
 
-    func parseSubTransactionsText(_ text: String) async throws -> [(category: ExpenseCategory, amount: Double, note: String)] {
-        // Pre-format: parse each line into strict structure before sending to Gemini
-        let lines = text.components(separatedBy: .newlines)
+    private static let pasteDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "d/M/yyyy"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.isLenient = false
+        return f
+    }()
+
+    /// Pasted dates written on a Thai Buddhist calendar carry years like 2569.
+    private static let pasteBuddhistDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "d/M/yyyy"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .buddhist)
+        f.isLenient = false
+        return f
+    }()
+
+    /// Splits pasted text into lines of `[d/M/yyyy\t]category\tplace…\tamount`.
+    /// A first column shaped like a date that fails to parse skips the line rather than becoming the category.
+    static func parseSubTransactionLines(_ text: String) -> [SubTransactionLine] {
+        let rawLines = text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
 
-        guard !lines.isEmpty else {
-            throw NSError(domain: "GeminiParse", code: 2, userInfo: [NSLocalizedDescriptionKey: "No valid lines found"])
-        }
-
-        var structuredLines: [String] = []
-        for (index, line) in lines.enumerated() {
-            let parts = line.components(separatedBy: "\t")
+        var result: [SubTransactionLine] = []
+        for (i, line) in rawLines.enumerated() {
+            var parts = line.components(separatedBy: "\t").map { $0.trimmingCharacters(in: .whitespaces) }
+            var date: Date? = nil
+            if let first = parts.first, first.range(of: #"^\d{1,2}/\d{1,2}/\d{4}$"#, options: .regularExpression) != nil {
+                guard var parsed = pasteDateFormatter.date(from: first) else { continue }
+                if Calendar(identifier: .gregorian).component(.year, from: parsed) > 2400 {
+                    guard let buddhist = pasteBuddhistDateFormatter.date(from: first) else { continue }
+                    parsed = buddhist
+                }
+                date = parsed
+                parts.removeFirst()
+            }
             guard parts.count >= 3,
-                  let amount = Double(parts.last!.trimmingCharacters(in: .whitespaces)) else { continue }
-            let thaiCategory = parts[0].trimmingCharacters(in: .whitespaces)
-            let place = parts.dropFirst().dropLast().joined(separator: " ").trimmingCharacters(in: .whitespaces)
-            structuredLines.append("[\(index + 1)] thai_category=\"\(thaiCategory)\" place=\"\(place)\" amount=\(Int(amount))")
+                  let amount = Double(parts.last!.replacingOccurrences(of: ",", with: "")) else { continue }
+            result.append(SubTransactionLine(
+                index: i + 1,
+                date: date,
+                thaiCategory: parts[0],
+                place: parts.dropFirst().dropLast().joined(separator: " "),
+                amount: amount
+            ))
+        }
+        return result
+    }
+
+    /// Matches Gemini's JSON elements back to the pasted lines by their echoed `index`, so a dropped
+    /// or reordered element can never move a date onto the wrong item. Output follows line order.
+    static func joinGeminiResults(_ json: [[String: Any]], lines: [SubTransactionLine]) -> [(category: ExpenseCategory, amount: Double, note: String, date: Date?)] {
+        let categoryMap: [String: ExpenseCategory] = [
+            "food": .food, "transport": .transport, "accommodation": .accommodation,
+            "entertainment": .entertainment, "shopping": .shopping, "health": .health,
+            "necessary": .necessary, "gift": .gift, "investment": .investment,
+            "tax": .tax, "education": .education, "travel": .travel,
+            "insurance": .insurance, "bills": .bills, "family": .family, "others": .others,
+        ]
+
+        var byIndex: [Int: [String: Any]] = [:]
+        for item in json {
+            if let index = (item["index"] as? Int) ?? (item["index"] as? Double).map(Int.init) {
+                byIndex[index] = item
+            }
         }
 
-        guard !structuredLines.isEmpty else {
-            throw NSError(domain: "GeminiParse", code: 3, userInfo: [NSLocalizedDescriptionKey: "No lines matched expected format (tab-separated: category\\tplace\\tamount)"])
+        return lines.compactMap { line in
+            guard let item = byIndex[line.index],
+                  let key = item["category"] as? String,
+                  let category = categoryMap[key] else { return nil }
+            let amount: Double
+            if let d = item["amount"] as? Double { amount = d }
+            else if let i = item["amount"] as? Int { amount = Double(i) }
+            else { amount = line.amount }
+            let note = item["note"] as? String ?? line.place
+            return (category: category, amount: amount, note: note, date: line.date)
+        }
+    }
+
+    func parseSubTransactionsText(_ text: String) async throws -> [(category: ExpenseCategory, amount: Double, note: String, date: Date?)] {
+        // Pre-format: parse each line locally (dates included) before sending to Gemini
+        let lines = Self.parseSubTransactionLines(text)
+
+        guard !lines.isEmpty else {
+            throw NSError(domain: "GeminiParse", code: 3, userInfo: [NSLocalizedDescriptionKey: "No lines matched expected format (tab-separated: [date\\t]category\\tplace\\tamount)"])
+        }
+
+        let structuredLines = lines.map {
+            "[\($0.index)] thai_category=\"\($0.thaiCategory)\" place=\"\($0.place)\" amount=\(Int($0.amount))"
         }
 
         let prompt = """
@@ -367,7 +447,7 @@ class SlipExtractionService: ObservableObject {
         \(structuredLines.joined(separator: "\n"))
 
         Return ONLY a valid JSON array with exactly \(structuredLines.count) elements, no markdown.
-        Each element: {"category": "<key>", "amount": <number>, "note": "<place>"}
+        Each element: {"index": <the number in brackets>, "category": "<key>", "amount": <number>, "note": "<place>"}
         """
 
         let response = try await model.generateContent(prompt)
@@ -385,23 +465,7 @@ class SlipExtractionService: ObservableObject {
             throw NSError(domain: "GeminiParse", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to parse Gemini response"])
         }
 
-        let categoryMap: [String: ExpenseCategory] = [
-            "food": .food, "transport": .transport, "accommodation": .accommodation,
-            "entertainment": .entertainment, "shopping": .shopping, "health": .health,
-            "necessary": .necessary, "gift": .gift, "investment": .investment,
-            "tax": .tax, "education": .education, "travel": .travel,
-            "insurance": .insurance, "bills": .bills, "family": .family, "others": .others,
-        ]
-
-        return jsonArray.compactMap { item in
-            guard let key = item["category"] as? String, let category = categoryMap[key] else { return nil }
-            let amount: Double
-            if let d = item["amount"] as? Double { amount = d }
-            else if let i = item["amount"] as? Int { amount = Double(i) }
-            else { return nil }
-            let note = item["note"] as? String ?? ""
-            return (category: category, amount: amount, note: note)
-        }
+        return Self.joinGeminiResults(jsonArray, lines: lines)
     }
 
     // Helper for category suggestion
