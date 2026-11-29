@@ -72,7 +72,7 @@ struct HomeView: View {
         var cumE = 0.0, cumI = 0.0
         var expD = [UUID: Double](), incD = [UUID: Double]()
         for txn in ordered.reversed() {
-            if txn.type == .expense { cumE += txn.amount }
+            if txn.isOwnExpense { cumE += txn.amount }
             else if txn.type == .income { cumI += txn.amount }
             expD[txn.id] = cumE
             incD[txn.id] = cumI
@@ -88,7 +88,7 @@ struct HomeView: View {
 
     private var annualMonthlyBurden: Double {
         let currentYear = Calendar.current.component(.year, from: Date())
-        return annualExpenses(from: transactionStore.getAllTransactions(), year: currentYear)
+        return annualExpenses(from: transactionStore.getAllTransactions().filter { $0.reimbursement == nil }, year: currentYear)
             .reduce(0.0) { $0 + $1.amount } / 12.0
     }
 
@@ -100,6 +100,7 @@ struct HomeView: View {
                 VStack(spacing: 0) {
                     characterHeader
                     heroBalanceCard
+                    PendingReimbursementsCard()
                     if !viewModel.recentScannedTransactions.isEmpty {
                         slipBanner
                     }

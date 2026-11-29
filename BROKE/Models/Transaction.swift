@@ -30,6 +30,8 @@ enum ExpenseCategory: String, CaseIterable, Codable, Identifiable {
     case insurance = "13"
     case bills = "14"
     case family = "15"
+    case merit = "16"
+    case subscription = "17"
     case others = "-1"
 
     static func from(string: String) -> ExpenseCategory {
@@ -58,6 +60,8 @@ enum ExpenseCategory: String, CaseIterable, Codable, Identifiable {
         case .tax: return NSLocalizedString("category.tax", comment: "Tax")
         case .insurance: return NSLocalizedString("category.insurance", comment: "Insurance")
         case .family: return NSLocalizedString("category.family", comment: "Family & Pets")
+        case .merit: return NSLocalizedString("category.merit", comment: "Merit-making")
+        case .subscription: return NSLocalizedString("category.subscription", comment: "Subscription")
         case .others: return NSLocalizedString("category.others", comment: "Others")
         default: return NSLocalizedString("category.others", comment: "Others")
         }
@@ -80,6 +84,8 @@ enum ExpenseCategory: String, CaseIterable, Codable, Identifiable {
         case .tax: return "banknote.fill"
         case .insurance: return "shield.fill"
         case .family: return "pawprint.fill"
+        case .merit: return "hands.and.sparkles.fill"
+        case .subscription: return "repeat.circle.fill"
         case .others: return "circle.grid.2x2.fill"
         default: return "circle.grid.2x2.fill"
         }
@@ -102,6 +108,8 @@ enum ExpenseCategory: String, CaseIterable, Codable, Identifiable {
         case .tax: return Color(red: 0.80, green: 0.65, blue: 0.15)
         case .insurance: return .teal
         case .family: return .green
+        case .merit: return Color(red: 0.95, green: 0.70, blue: 0.20)
+        case .subscription: return Color(red: 0.40, green: 0.35, blue: 0.85)
         case .others: return Color(red: 0.55, green: 0.55, blue: 0.75)
         default: return .gray
         }
@@ -193,6 +201,21 @@ struct Transaction: Identifiable, Codable {
     var isAnnual: Bool = false
     /// Non-recurring outlier (e.g. a new iPad); Analytics can hide it from spending totals.
     var isOneOff: Bool = false
+    /// Expense paid on someone else's behalf; excluded from own spending totals.
+    var reimbursement: ReimbursementKind? = nil
+    var isReimbursed: Bool = false
+
+    enum ReimbursementKind: String, Codable, CaseIterable {
+        case claim  // เบิกได้
+        case loan   // ให้คนอื่นยืม
+
+        var label: String { self == .claim ? "เบิกได้" : "ให้ยืม" }
+        var icon: String { self == .claim ? "doc.text.magnifyingglass" : "person.2.fill" }
+    }
+
+    /// Counts toward the user's own spending (reimbursable/lent money is not theirs to spend).
+    var isOwnExpense: Bool { type == .expense && reimbursement == nil }
+    var isAwaitingRepayment: Bool { reimbursement != nil && !isReimbursed }
 
     enum TransactionSource: String, Codable {
         case manual
@@ -205,6 +228,7 @@ extension Transaction {
     private enum CodingKeys: String, CodingKey {
         case id, refId, amount, description, date, sender, receiver
         case type, source, categoryId, incomeCategoryId, bank, imagePath, subTransactions, isAnnual, isOneOff
+        case reimbursement, isReimbursed
     }
 
     init(from decoder: Decoder) throws {
@@ -225,5 +249,7 @@ extension Transaction {
         subTransactions = try c.decodeIfPresent([SubTransaction].self, forKey: .subTransactions)
         isAnnual = (try c.decodeIfPresent(Bool.self, forKey: .isAnnual)) ?? false
         isOneOff = (try c.decodeIfPresent(Bool.self, forKey: .isOneOff)) ?? false
+        reimbursement = try c.decodeIfPresent(ReimbursementKind.self, forKey: .reimbursement)
+        isReimbursed = (try c.decodeIfPresent(Bool.self, forKey: .isReimbursed)) ?? false
     }
 }

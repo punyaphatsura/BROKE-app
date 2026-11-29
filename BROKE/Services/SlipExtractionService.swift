@@ -387,7 +387,7 @@ class SlipExtractionService: ObservableObject {
             "entertainment": .entertainment, "shopping": .shopping, "health": .health,
             "necessary": .necessary, "gift": .gift, "investment": .investment,
             "tax": .tax, "education": .education, "travel": .travel,
-            "insurance": .insurance, "bills": .bills, "family": .family, "others": .others,
+            "insurance": .insurance, "bills": .bills, "family": .family, "merit": .merit, "subscription": .subscription, "others": .others,
         ]
 
         func readIndex(_ item: [String: Any]) -> Int? {
@@ -448,13 +448,13 @@ class SlipExtractionService: ObservableObject {
         let prompt = """
         You are given a structured expense list. Each line has a Thai category, a place name, and an amount.
         Map each thai_category to exactly one of these English keys:
-        food, transport, accommodation, entertainment, shopping, health, necessary, gift, investment, tax, education, travel, insurance, bills, family, others
+        food, transport, accommodation, entertainment, shopping, health, necessary, gift, investment, tax, education, travel, insurance, bills, family, merit, subscription, others
 
         Thai category mapping hints:
         - อาหาร/กิน/กาแฟ/เครื่องดื่ม → food
         - เดินทาง/รถ/มอไซ/bts/mrt → transport
         - ที่พัก/บ้าน/โรงแรม → accommodation
-        - บันเทิง/ดูหนัง/เกม/สตรีม/spotify/fitness → entertainment
+        - บันเทิง/ดูหนัง/เกม/fitness → entertainment
         - ฟุ่มเฟือย/ช้อปปิ้ง/shopee/lazada → shopping
         - สุขภาพ/ยา/หมอ → health
         - จำเป็น/ของใช้ → necessary
@@ -466,6 +466,8 @@ class SlipExtractionService: ObservableObject {
         - ประกัน → insurance
         - บิล/ค่าน้ำ/ค่าไฟ/อินเทอร์เน็ต → bills
         - ครอบครัว/สัตว์เลี้ยง → family
+        - ทำบุญ/บริจาค/วัด → merit
+        - subscription/ค่าสมาชิก/รายเดือน/สตรีม/AI/spotify/netflix/youtube premium/icloud/chatgpt/claude → subscription
 
         Expense list (\(structuredLines.count) items):
         \(structuredLines.joined(separator: "\n"))
@@ -501,6 +503,13 @@ class SlipExtractionService: ObservableObject {
     func suggestCategory(for slipData: SlipData) -> ExpenseCategory {
         let receiver = slipData.receiver.lowercased()
 
+        // Subscriptions (checked first: these names are specific and would otherwise hit broader rules)
+        let subscriptionKeywords = ["netflix", "spotify", "youtube", "disney", "icloud", "apple.com", "google one",
+                                    "openai", "chatgpt", "anthropic", "claude", "midjourney", "github"]
+        if subscriptionKeywords.contains(where: receiver.contains) {
+            return .subscription
+        }
+
         // Food related
         if receiver.contains("ร้านอาหาร") || receiver.contains("food") || receiver.contains("restaurant") ||
             receiver.contains("เซเว่น") || receiver.contains("7-eleven") || receiver.contains("แม็คโดนัลด์") ||
@@ -530,8 +539,7 @@ class SlipExtractionService: ObservableObject {
         }
 
         // Entertainment
-        if receiver.contains("cinema") || receiver.contains("โรงหนัง") || receiver.contains("netflix") ||
-            receiver.contains("spotify") || receiver.contains("youtube") || receiver.contains("steam") ||
+        if receiver.contains("cinema") || receiver.contains("โรงหนัง") || receiver.contains("steam") ||
             receiver.contains("playstation") || receiver.contains("xbox") || receiver.contains("nintendo")
         {
             return .entertainment

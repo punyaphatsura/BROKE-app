@@ -113,6 +113,12 @@ struct SubTransactionLineParserTests {
         #expect(ymd(results[0].date) == [2026, 9, 30])
     }
 
+    @Test func joinGeminiResults_mapsSubscriptionKey() {
+        let lines = SlipExtractionService.parseSubTransactionLines("30/9/2026\tรายเดือน\tchatgpt\t690")
+        let json: [[String: Any]] = [["index": 1, "category": "subscription", "amount": 690, "note": "chatgpt"]]
+        #expect(SlipExtractionService.joinGeminiResults(json, lines: lines).first?.category == .subscription)
+    }
+
     @Test func joinGeminiResults_usesLocalAmountNotGemini() {
         let lines = SlipExtractionService.parseSubTransactionLines("1/10/2026\tอาหาร\tมัทฉะ\t34.50")
         let json: [[String: Any]] = [["index": 1, "category": "food", "amount": 34, "note": "มัทฉะ"]]

@@ -54,6 +54,8 @@ extension TransactionStore {
                     else if catHint.contains("บ้าน") || catHint.contains("สาธารณูปโภค") { expenseCategory = .accommodation }
                     else if catHint.contains("การศึกษา") { expenseCategory = .education }
                     else if catHint.contains("ท่องเที่ยว") { expenseCategory = .travel }
+                    else if catHint.contains("ทำบุญ") { expenseCategory = .merit }
+                    else if catHint.contains("สมาชิก") || catHint.lowercased().contains("subscription") { expenseCategory = .subscription }
                     else if catHint.contains("ให้คนอื่น") || catHint.contains("บริจาค") { expenseCategory = .gift }
                     else if catHint.contains("ออมเงิน") || catHint.contains("ลงทุน") { expenseCategory = .investment }
                     else if catHint.contains("ของใช้จำเป็น") { expenseCategory = .necessary }

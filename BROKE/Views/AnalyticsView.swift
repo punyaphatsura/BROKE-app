@@ -19,9 +19,9 @@ struct AnalyticsView: View {
     
     // MARK: - 1. Monthly Summary (& Data Prep)
 
-    /// One-off outliers are optional in Analytics.
+    /// Reimbursable / lent money is never own spending; one-off outliers are optional.
     private var ownTransactions: [Transaction] {
-        transactionStore.getAllTransactions().filter { includeOneOff || !$0.isOneOff }
+        transactionStore.getAllTransactions().filter { $0.reimbursement == nil && (includeOneOff || !$0.isOneOff) }
     }
 
     private var hasOneOff: Bool {

@@ -20,6 +20,14 @@ class TransactionStore: ObservableObject {
         self.hadDataAtLaunch = UserDefaults.standard.data(forKey: saveKey) != nil
         self.allTransactions = []
         self.allTransactions = loadTransactions()
+
+        // One-time: Spotify was filed under other categories before .subscription existed.
+        let spotifyMigrationKey = "didMoveSpotifyToSubscription"
+        if !UserDefaults.standard.bool(forKey: spotifyMigrationKey) {
+            UserDefaults.standard.set(true, forKey: spotifyMigrationKey)
+            allTransactions = Self.movingSpotifyToSubscription(allTransactions)
+            saveTransactions()
+        }
         
         let now = Date()
         let calendar = Calendar.current
@@ -29,6 +37,22 @@ class TransactionStore: ObservableObject {
         transactions = getTransactions(byMonth: currentMonth, year: currentYear)
     }
     
+    /// Re-files expenses (and sub-transactions) mentioning Spotify under `.subscription`.
+    static func movingSpotifyToSubscription(_ transactions: [Transaction]) -> [Transaction] {
+        func isSpotify(_ text: String?) -> Bool { text?.lowercased().contains("spotify") ?? false }
+        return transactions.map { original in
+            guard original.type == .expense else { return original }
+            var tx = original
+            if isSpotify(tx.description) || isSpotify(tx.receiver) { tx.categoryId = .subscription }
+            tx.subTransactions = tx.subTransactions?.map { sub in
+                var sub = sub
+                if isSpotify(sub.note) { sub.categoryId = .subscription }
+                return sub
+            }
+            return tx
+        }
+    }
+
     func addTransaction(_ transaction: Transaction) {
         allTransactions.append(transaction)
         
@@ -107,6 +131,10 @@ class TransactionStore: ObservableObject {
     }
     
     func saveTransactions() {
+        // Views reading getAllTransactions() (e.g. pending reimbursements) must refresh even when
+        // the edited transaction is outside the current month's `transactions`.
+        objectWillChange.send()
+        ReimbursementReminder.sync(with: allTransactions)
         do {
             let data = try JSONEncoder().encode(allTransactions)
             UserDefaults.standard.set(data, forKey: saveKey)
@@ -119,7 +147,7 @@ class TransactionStore: ObservableObject {
     }
     
     func totalExpense() -> Double {
-        transactions.filter { $0.type == .expense }.reduce(0) { $0 + $1.amount }
+        transactions.filter { $0.isOwnExpense }.reduce(0) { $0 + $1.amount }
     }
     
     func balance() -> Double {

@@ -16,6 +16,8 @@
 "category.accommodation" = "Accommodation";
 "category.tax" = "Tax";
 "category.family" = "Family/Pets";
+"category.merit" = "ทำบุญ";
+"category.subscription" = "Subscription";
 
 /* Scan */
 "scan.title" = "Scan Slip";

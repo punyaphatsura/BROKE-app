@@ -144,3 +144,45 @@ struct OneOffExpenseTests {
         #expect(decoded.isOneOff == false)
     }
 }
+
+struct ReimbursementTests {
+
+    @Test func reimbursableExpense_isNotOwnSpending_untilFlagRemoved() {
+        var t = Transaction(amount: 300, description: "lent", date: Date(), type: .expense, source: .manual, reimbursement: .loan)
+        #expect(t.isOwnExpense == false)
+        #expect(t.isAwaitingRepayment == true)
+        t.isReimbursed = true
+        #expect(t.isAwaitingRepayment == false)
+        t.reimbursement = nil
+        #expect(t.isOwnExpense == true)
+    }
+
+    @Test func legacyJSON_withoutReimbursementFields_decodes() throws {
+        let original = Transaction(amount: 1, description: "x", date: Date(), type: .expense, source: .manual)
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as! [String: Any]
+        json.removeValue(forKey: "reimbursement")
+        json.removeValue(forKey: "isReimbursed")
+        let decoded = try JSONDecoder().decode(Transaction.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(decoded.reimbursement == nil)
+        #expect(decoded.isReimbursed == false)
+    }
+}
+
+struct SpotifyMigrationTests {
+
+    @Test func movesSpotifyExpensesAndSubsOnly() {
+        let parent = Transaction(amount: 249, description: "Transfer to SPOTIFY", date: Date(), type: .expense, source: .manual, categoryId: .entertainment)
+        let withSubs = Transaction(amount: 300, description: "Card", date: Date(), type: .expense, source: .manual, categoryId: .shopping,
+                                   subTransactions: [SubTransaction(amount: 249, categoryId: .shopping, note: "spotify"),
+                                                     SubTransaction(amount: 51, categoryId: .food, note: "matcha")])
+        let income = Transaction(amount: 10, description: "spotify refund", date: Date(), type: .income, source: .manual)
+        let other = Transaction(amount: 50, description: "lunch", date: Date(), type: .expense, source: .manual, categoryId: .food)
+
+        let result = TransactionStore.movingSpotifyToSubscription([parent, withSubs, income, other])
+        #expect(result[0].categoryId == .subscription)
+        #expect(result[1].categoryId == .shopping)
+        #expect(result[1].subTransactions?.map(\.categoryId) == [.subscription, .food])
+        #expect(result[2].categoryId == nil)
+        #expect(result[3].categoryId == .food)
+    }
+}

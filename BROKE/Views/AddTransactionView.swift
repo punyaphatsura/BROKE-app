@@ -57,6 +57,8 @@ struct AddTransactionView: View {
     @State private var subTransactionError: String? = nil
     @State private var isAnnual: Bool = false
     @State private var isOneOff: Bool = false
+    @State private var reimbursement: Transaction.ReimbursementKind? = nil
+    @State private var isReimbursed: Bool = false
 
     @State private var isCategoryExpanded: Bool = false
     @FocusState private var focusedField: Field?
@@ -304,6 +306,8 @@ struct AddTransactionView: View {
         refId = transaction.refId ?? ""
         isAnnual = transaction.isAnnual
         isOneOff = transaction.isOneOff
+        reimbursement = transaction.reimbursement
+        isReimbursed = transaction.isReimbursed
 
         // Handle SubTransactions
         if let subs = transaction.subTransactions {
@@ -347,6 +351,8 @@ struct AddTransactionView: View {
             transaction.subTransactions = finalSubs
             transaction.isAnnual = type == .expense ? isAnnual : false
             transaction.isOneOff = type == .expense ? isOneOff : false
+            transaction.reimbursement = type == .expense ? reimbursement : nil
+            transaction.isReimbursed = type == .expense && reimbursement != nil && isReimbursed
 
             transactionStore.updateTransaction(transaction)
         } else {
@@ -365,7 +371,9 @@ struct AddTransactionView: View {
                 imagePath: nil,
                 subTransactions: finalSubs,
                 isAnnual: type == .expense ? isAnnual : false,
-                isOneOff: type == .expense ? isOneOff : false
+                isOneOff: type == .expense ? isOneOff : false,
+                reimbursement: type == .expense ? reimbursement : nil,
+                isReimbursed: type == .expense && reimbursement != nil && isReimbursed
             )
             transactionStore.addTransaction(transaction)
         }
@@ -617,6 +625,34 @@ struct AddTransactionView: View {
                             .background(theme.cardBackground)
                             .cornerRadius(16)
                             .padding(.horizontal)
+
+                            // MARK: - Reimbursable / Lent
+                            VStack(alignment: .leading, spacing: 12) {
+                                Picker("เงินของใคร", selection: $reimbursement) {
+                                    Text("จ่ายเอง").tag(Transaction.ReimbursementKind?.none)
+                                    ForEach(Transaction.ReimbursementKind.allCases, id: \.self) { kind in
+                                        Text(kind.label).tag(Optional(kind))
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+
+                                if let kind = reimbursement {
+                                    Toggle(isOn: $isReimbursed) {
+                                        Text(kind == .claim ? "เบิกเงินแล้ว" : "ได้เงินคืนแล้ว")
+                                            .font(.subheadline)
+                                            .fontWeight(.medium)
+                                            .foregroundColor(theme.textPrimary)
+                                    }
+                                    .tint(theme.accent)
+                                    Text("ไม่นับเป็นรายจ่ายของคุณ และจะเตือนทุกวัน 20:00 จนกว่าจะติ๊ก")
+                                        .font(.caption)
+                                        .foregroundColor(theme.textSecondary)
+                                }
+                            }
+                            .padding()
+                            .background(theme.cardBackground)
+                            .cornerRadius(16)
+                            .padding(.horizontal)
                         }
 
                         // MARK: - Slip Image
@@ -672,6 +708,8 @@ struct AddTransactionView: View {
                         if newType != .expense {
                             isAnnual = false
                             isOneOff = false
+                            reimbursement = nil
+                            isReimbursed = false
                         }
                     }
                 }

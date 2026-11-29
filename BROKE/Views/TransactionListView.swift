@@ -33,7 +33,7 @@ struct TransactionListView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let txns = customTransactions {
-                let totalExpense = txns.filter { $0.type == .expense }.reduce(0) { $0 + $1.amount }
+                let totalExpense = txns.filter { $0.isOwnExpense }.reduce(0) { $0 + $1.amount }
                 let totalIncome = txns.filter { $0.type == .income }.reduce(0) { $0 + $1.amount }
                 HStack(spacing: 16) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -140,7 +140,7 @@ struct TransactionSectionHeader: View {
     }
 
     var expense: Double {
-        transactions.filter { $0.type == .expense }.reduce(0) { $0 + $1.amount }
+        transactions.filter { $0.isOwnExpense }.reduce(0) { $0 + $1.amount }
     }
 
     var body: some View {

@@ -25,7 +25,7 @@ struct CSVExportServiceTests {
 
     @Test func header_includesAnnualAndSubTransactionsColumns() {
         let csv = CSVExportService().generateCSV(transactions: [])
-        #expect(csv == "Date,Time,Type,Category,Amount,Note,Sender,Receiver,Bank,RefID,Annual,SubTransactions,OneOff\n")
+        #expect(csv == "Date,Time,Type,Category,Amount,Note,Sender,Receiver,Bank,RefID,Annual,SubTransactions,OneOff,Reimbursement,Reimbursed\n")
     }
 
     @Test func row_writesSubTransactionsInlineAndAnnualFlag() {
@@ -43,13 +43,13 @@ struct CSVExportServiceTests {
             isAnnual: true
         )
         let rows = CSVExportService().generateCSV(transactions: [t]).components(separatedBy: "\n")
-        #expect(rows[1] == "2026-01-05,12:30,Expense,Food,250.00,Lunch,-,-,-,-,Yes,Food|150.00|Noodles;Shopping|100.00|,No")
+        #expect(rows[1] == "2026-01-05,12:30,Expense,Food,250.00,Lunch,-,-,-,-,Yes,Food|150.00|Noodles;Shopping|100.00|,No,-,No")
     }
 
     @Test func row_withoutSubTransactions_leavesColumnEmpty() {
         let t = Transaction(amount: 10, description: "x", date: makeDate(2026, 1, 5, 8, 0), type: .expense, source: .manual, categoryId: .others)
         let rows = CSVExportService().generateCSV(transactions: [t]).components(separatedBy: "\n")
-        #expect(rows[1].hasSuffix(",No,,No"))
+        #expect(rows[1].hasSuffix(",No,,No,-,No"))
     }
 
     @Test func subNote_stripsDelimiterCharacters() {
@@ -63,7 +63,7 @@ struct CSVExportServiceTests {
             subTransactions: [SubTransaction(amount: 10, categoryId: .food, note: "a|b;c")]
         )
         let rows = CSVExportService().generateCSV(transactions: [t]).components(separatedBy: "\n")
-        #expect(rows[1].hasSuffix(",Food|10.00|a b c,No"))
+        #expect(rows[1].hasSuffix(",Food|10.00|a b c,No,-,No"))
     }
 
     @Test func subWithDate_writesFourthPart() {
@@ -80,7 +80,7 @@ struct CSVExportServiceTests {
             ]
         )
         let rows = CSVExportService().generateCSV(transactions: [t]).components(separatedBy: "\n")
-        #expect(rows[1].hasSuffix(",Shopping|249.00|spotify|2026-09-30;Food|55.00|matcha,No"))
+        #expect(rows[1].hasSuffix(",Shopping|249.00|spotify|2026-09-30;Food|55.00|matcha,No,-,No"))
     }
 }
 
@@ -190,7 +190,9 @@ struct CSVImportServiceTests {
                 SubTransaction(amount: 100, categoryId: .shopping),
             ],
             isAnnual: true,
-            isOneOff: true
+            isOneOff: true,
+            reimbursement: .loan,
+            isReimbursed: true
         )
         let csv = CSVExportService().generateCSV(transactions: [original])
         let txs = service.parseBrokeCSV(content: csv)
@@ -207,6 +209,8 @@ struct CSVImportServiceTests {
         #expect(t.bank == .scb)
         #expect(t.isAnnual == true)
         #expect(t.isOneOff == true)
+        #expect(t.reimbursement == .loan)
+        #expect(t.isReimbursed == true)
         #expect(gregorianComponents(t.date) == gregorianComponents(original.date))
 
         let subs = t.subTransactions ?? []

@@ -129,7 +129,7 @@ class CSVImportService {
     }()
 
     /// Parses a CSV produced by `CSVExportService`. Columns are matched by header name so both the
-    /// legacy 10-column file and the current 13-column file (Annual, SubTransactions, OneOff) are accepted.
+    /// legacy 10-column file and the current 15-column file (Annual, SubTransactions, OneOff, Reimbursement, Reimbursed) are accepted.
     func parseBrokeCSV(content: String) -> [Transaction] {
         let lines = content.components(separatedBy: .newlines)
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -179,6 +179,8 @@ class CSVImportService {
                 .map { Bank(rawValue: $0) ?? Bank.from(string: $0) }
                 .flatMap { $0 == .unknown ? nil : $0 }
 
+            let reimbursement = type == .expense ? optionalField("Reimbursement").flatMap(Transaction.ReimbursementKind.init(rawValue:)) : nil
+
             results.append(Transaction(
                 refId: optionalField("RefID"),
                 amount: amount,
@@ -193,7 +195,9 @@ class CSVImportService {
                 bank: bank,
                 subTransactions: parseSubTransactions(field("SubTransactions") ?? ""),
                 isAnnual: type == .expense && field("Annual") == "Yes",
-                isOneOff: type == .expense && field("OneOff") == "Yes"
+                isOneOff: type == .expense && field("OneOff") == "Yes",
+                reimbursement: reimbursement,
+                isReimbursed: reimbursement != nil && field("Reimbursed") == "Yes"
             ))
         }
         return results
