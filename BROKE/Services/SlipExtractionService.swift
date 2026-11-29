@@ -129,7 +129,7 @@ class SlipExtractionService: ObservableObject {
             } catch {
                 DispatchQueue.main.async {
                     self.isProcessing = false
-                    let errorMsg = error.localizedDescription
+                    let errorMsg = Self.geminiErrorMessage(error)
 
                     // Check for quota exceeded error
                     if errorMsg.contains("429") || errorMsg.contains("RESOURCE_EXHAUSTED") || errorMsg.contains("quota") {
@@ -425,6 +425,14 @@ class SlipExtractionService: ObservableObject {
         }
     }
 
+    /// GenerateContentError.internalError hides the backend message (App Check 401, 429 quota, ...) behind "error 0".
+    static func geminiErrorMessage(_ error: Error) -> String {
+        if case GenerateContentError.internalError(let underlying) = error {
+            return underlying.localizedDescription
+        }
+        return error.localizedDescription
+    }
+
     func parseSubTransactionsText(_ text: String) async throws -> [(category: ExpenseCategory, amount: Double, note: String, date: Date?)] {
         // Pre-format: parse each line locally (dates included) before sending to Gemini
         let lines = Self.parseSubTransactionLines(text)
@@ -466,7 +474,12 @@ class SlipExtractionService: ObservableObject {
         Each element: {"index": <the number in brackets>, "category": "<key>", "amount": <number>, "note": "<place>"}
         """
 
-        let response = try await model.generateContent(prompt)
+        let response: GenerateContentResponse
+        do {
+            response = try await model.generateContent(prompt)
+        } catch {
+            throw NSError(domain: "GeminiParse", code: 2, userInfo: [NSLocalizedDescriptionKey: Self.geminiErrorMessage(error)])
+        }
         guard let responseText = response.text else {
             throw NSError(domain: "GeminiParse", code: 0, userInfo: [NSLocalizedDescriptionKey: "No response from Gemini"])
         }
