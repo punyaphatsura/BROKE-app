@@ -15,15 +15,25 @@ struct AnalyticsView: View {
     // MARK: - State
     @State private var currentDate = Date()
     @State private var selectedTab: TransactionType = .expense
+    @AppStorage("analytics.includeOneOff") private var includeOneOff = true
     
     // MARK: - 1. Monthly Summary (& Data Prep)
+
+    /// One-off outliers are optional in Analytics.
+    private var ownTransactions: [Transaction] {
+        transactionStore.getAllTransactions().filter { includeOneOff || !$0.isOneOff }
+    }
+
+    private var hasOneOff: Bool {
+        transactionStore.getAllTransactions().contains { $0.isOneOff }
+    }
     
     private func getTransactions(for date: Date) -> [Transaction] {
         let calendar = Calendar.current
         let year = calendar.component(.year, from: date)
         let month = calendar.component(.month, from: date)
         // Flatten first so a sub-transaction counts in the month of its own date
-        return flattenTransactions(transactionStore.getAllTransactions()).filter {
+        return flattenTransactions(ownTransactions).filter {
             let tYear = calendar.component(.year, from: $0.date)
             let tMonth = calendar.component(.month, from: $0.date)
             return tYear == year && tMonth == month
@@ -69,7 +79,7 @@ struct AnalyticsView: View {
 
     private var annualTransactionsForYear: [Transaction] {
         let year = Calendar.current.component(.year, from: currentDate)
-        return annualExpenses(from: transactionStore.getAllTransactions(), year: year)
+        return annualExpenses(from: ownTransactions, year: year)
     }
 
     // MARK: - Body
@@ -80,9 +90,19 @@ struct AnalyticsView: View {
                 MonthYearNavigator(currentDate: $currentDate)
                 SummaryStatsBoard(stats: monthStats)
 
+                if hasOneOff {
+                    Toggle(isOn: $includeOneOff) {
+                        Text("Include one-off expenses")
+                            .font(.subheadline)
+                            .foregroundColor(theme.textPrimary)
+                    }
+                    .tint(theme.accent)
+                    .padding(.horizontal)
+                }
+
                 // 2. Am I spending more or less lately?
                 ExpenseTrendChart(
-                    transactions: flattenTransactions(transactionStore.getAllTransactions()),
+                    transactions: flattenTransactions(ownTransactions),
                     currentDate: currentDate
                 )
 
@@ -110,7 +130,7 @@ struct AnalyticsView: View {
                     CategoryPerformanceList(
                         currentTransactions: chartTransactions,
                         previous3Months: previous3Months,
-                        transactionStore: transactionStore
+                        ownTransactions: ownTransactions
                     )
 
                     // 7. Annual expenses
@@ -635,7 +655,7 @@ struct TopTransactionsList: View {
 struct CategoryPerformanceList: View {
     let currentTransactions: [Transaction]
     let previous3Months: [Date]
-    var transactionStore: TransactionStore // Need full store to look back
+    let ownTransactions: [Transaction] // Full history to look back
     @EnvironmentObject var theme: ThemeManager
     
     struct CategoryPerf: Identifiable {
@@ -650,7 +670,7 @@ struct CategoryPerformanceList: View {
 
     private var rows: [CategoryPerf] {
         let calendar = Calendar.current
-        let allExpense = flattenTransactions(transactionStore.getAllTransactions().filter { $0.type == .expense })
+        let allExpense = flattenTransactions(ownTransactions.filter { $0.type == .expense })
         // Pre-compute year*100+month key for each transaction once (single Calendar pass)
         let keyedExpense: [(key: Int, tx: Transaction)] = allExpense.map { tx in
             let c = calendar.dateComponents([.year, .month], from: tx.date)

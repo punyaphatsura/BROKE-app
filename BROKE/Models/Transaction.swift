@@ -191,6 +191,8 @@ struct Transaction: Identifiable, Codable {
     var imagePath: String?
     var subTransactions: [SubTransaction]? = nil
     var isAnnual: Bool = false
+    /// Non-recurring outlier (e.g. a new iPad); Analytics can hide it from spending totals.
+    var isOneOff: Bool = false
 
     enum TransactionSource: String, Codable {
         case manual
@@ -202,7 +204,7 @@ struct Transaction: Identifiable, Codable {
 extension Transaction {
     private enum CodingKeys: String, CodingKey {
         case id, refId, amount, description, date, sender, receiver
-        case type, source, categoryId, incomeCategoryId, bank, imagePath, subTransactions, isAnnual
+        case type, source, categoryId, incomeCategoryId, bank, imagePath, subTransactions, isAnnual, isOneOff
     }
 
     init(from decoder: Decoder) throws {
@@ -222,5 +224,6 @@ extension Transaction {
         imagePath = try c.decodeIfPresent(String.self, forKey: .imagePath)
         subTransactions = try c.decodeIfPresent([SubTransaction].self, forKey: .subTransactions)
         isAnnual = (try c.decodeIfPresent(Bool.self, forKey: .isAnnual)) ?? false
+        isOneOff = (try c.decodeIfPresent(Bool.self, forKey: .isOneOff)) ?? false
     }
 }

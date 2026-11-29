@@ -129,7 +129,7 @@ class CSVImportService {
     }()
 
     /// Parses a CSV produced by `CSVExportService`. Columns are matched by header name so both the
-    /// legacy 10-column file and the current 12-column file (Annual, SubTransactions) are accepted.
+    /// legacy 10-column file and the current 13-column file (Annual, SubTransactions, OneOff) are accepted.
     func parseBrokeCSV(content: String) -> [Transaction] {
         let lines = content.components(separatedBy: .newlines)
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -192,7 +192,8 @@ class CSVImportService {
                 incomeCategoryId: incomeCategory,
                 bank: bank,
                 subTransactions: parseSubTransactions(field("SubTransactions") ?? ""),
-                isAnnual: type == .expense && field("Annual") == "Yes"
+                isAnnual: type == .expense && field("Annual") == "Yes",
+                isOneOff: type == .expense && field("OneOff") == "Yes"
             ))
         }
         return results

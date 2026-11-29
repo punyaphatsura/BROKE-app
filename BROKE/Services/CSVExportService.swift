@@ -11,7 +11,7 @@ import SwiftUI
 class CSVExportService {
 
     func generateCSV(transactions: [Transaction]) -> String {
-        var csvString = "Date,Time,Type,Category,Amount,Note,Sender,Receiver,Bank,RefID,Annual,SubTransactions\n"
+        var csvString = "Date,Time,Type,Category,Amount,Note,Sender,Receiver,Bank,RefID,Annual,SubTransactions,OneOff\n"
 
         // Fixed calendar/locale so the file re-imports correctly regardless of device settings
         let dateFormatter = DateFormatter()
@@ -55,8 +55,9 @@ class CSVExportService {
             let refId = cleanString(transaction.refId ?? "-")
             let annual = transaction.isAnnual ? "Yes" : "No"
             let subs = cleanString(encodeSubTransactions(transaction.subTransactions, dateFormatter: dateFormatter))
+            let oneOff = transaction.isOneOff ? "Yes" : "No"
 
-            let line = "\(date),\(time),\(typeStr),\(categoryStr),\(amount),\(note),\(sender),\(receiver),\(bank),\(refId),\(annual),\(subs)\n"
+            let line = "\(date),\(time),\(typeStr),\(categoryStr),\(amount),\(note),\(sender),\(receiver),\(bank),\(refId),\(annual),\(subs),\(oneOff)\n"
             csvString.append(line)
         }
 

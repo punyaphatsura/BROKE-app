@@ -56,6 +56,7 @@ struct AddTransactionView: View {
 
     @State private var subTransactionError: String? = nil
     @State private var isAnnual: Bool = false
+    @State private var isOneOff: Bool = false
 
     @State private var isCategoryExpanded: Bool = false
     @FocusState private var focusedField: Field?
@@ -302,6 +303,7 @@ struct AddTransactionView: View {
         receiver = transaction.receiver ?? ""
         refId = transaction.refId ?? ""
         isAnnual = transaction.isAnnual
+        isOneOff = transaction.isOneOff
 
         // Handle SubTransactions
         if let subs = transaction.subTransactions {
@@ -344,6 +346,7 @@ struct AddTransactionView: View {
             transaction.refId = refId.isEmpty ? nil : refId
             transaction.subTransactions = finalSubs
             transaction.isAnnual = type == .expense ? isAnnual : false
+            transaction.isOneOff = type == .expense ? isOneOff : false
 
             transactionStore.updateTransaction(transaction)
         } else {
@@ -361,7 +364,8 @@ struct AddTransactionView: View {
                 bank: selectedBank == .unknown ? nil : selectedBank,
                 imagePath: nil,
                 subTransactions: finalSubs,
-                isAnnual: type == .expense ? isAnnual : false
+                isAnnual: type == .expense ? isAnnual : false,
+                isOneOff: type == .expense ? isOneOff : false
             )
             transactionStore.addTransaction(transaction)
         }
@@ -592,6 +596,27 @@ struct AddTransactionView: View {
                                 }
                             }
                             .padding(.horizontal)
+
+                            // MARK: - One-off Expense Toggle
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("One-off Expense")
+                                        .font(.subheadline)
+                                        .fontWeight(.medium)
+                                        .foregroundColor(theme.textPrimary)
+                                    Text("จ่ายครั้งเดียว ไม่ประจำ: ซ่อนได้ใน Analytics")
+                                        .font(.caption)
+                                        .foregroundColor(theme.textSecondary)
+                                }
+                                Spacer()
+                                Toggle("", isOn: $isOneOff)
+                                    .labelsHidden()
+                                    .tint(theme.accent)
+                            }
+                            .padding()
+                            .background(theme.cardBackground)
+                            .cornerRadius(16)
+                            .padding(.horizontal)
                         }
 
                         // MARK: - Slip Image
@@ -640,9 +665,13 @@ struct AddTransactionView: View {
                         // Bottom Spacer
                         Spacer(minLength: 50)
                     }
+                    // Annual (recurs yearly) and one-off (never recurs) contradict each other
+                    .onChange(of: isAnnual) { _, on in if on { isOneOff = false } }
+                    .onChange(of: isOneOff) { _, on in if on { isAnnual = false } }
                     .onChange(of: type) { _, newType in
                         if newType != .expense {
                             isAnnual = false
+                            isOneOff = false
                         }
                     }
                 }

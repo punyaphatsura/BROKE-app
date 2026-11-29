@@ -132,3 +132,15 @@ struct AnnualExpenseTests {
         #expect(result.isEmpty)
     }
 }
+
+struct OneOffExpenseTests {
+
+    @Test func legacyJSON_withoutOneOff_decodesAsRegular() throws {
+        let original = Transaction(amount: 1, description: "x", date: Date(), type: .expense, source: .manual, isOneOff: true)
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as! [String: Any]
+        #expect(json["isOneOff"] as? Bool == true)
+        json.removeValue(forKey: "isOneOff")
+        let decoded = try JSONDecoder().decode(Transaction.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(decoded.isOneOff == false)
+    }
+}
