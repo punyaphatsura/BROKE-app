@@ -6,7 +6,7 @@
 import SwiftUI
 
 enum ThemeCharacter: String, CaseIterable {
-    case penguin, dragon
+    case normal, penguin, dragon
 }
 
 enum AppearanceMode: String, CaseIterable {
@@ -23,12 +23,14 @@ class ThemeManager: ObservableObject {
 
     init() {
         character = UserDefaults.standard.string(forKey: "themeCharacter")
-            .flatMap(ThemeCharacter.init(rawValue:)) ?? .penguin
+            .flatMap(ThemeCharacter.init(rawValue:)) ?? .normal
         appearance = UserDefaults.standard.string(forKey: "appearanceMode")
             .flatMap(AppearanceMode.init(rawValue:)) ?? .light
     }
 
+    /// Normal is always dark, whatever the appearance setting says.
     var preferredColorScheme: ColorScheme? {
+        if character == .normal { return .dark }
         switch appearance {
         case .light:  return .light
         case .dark:   return .dark
@@ -36,76 +38,59 @@ class ThemeManager: ObservableObject {
         }
     }
 
-    // MARK: - Public tokens
+    var hasMascot: Bool { character != .normal }
 
-    var background: Color     { resolve(.background) }
-    var cardBackground: Color { resolve(.cardBackground) }
-    var primary: Color        { resolve(.primary) }
-    var accent: Color         { resolve(.accent) }
-    var textPrimary: Color    { resolve(.textPrimary) }
-    var textSecondary: Color  { resolve(.textPrimary).opacity(0.5) }
-    var income: Color         { resolve(.income) }
-    var expense: Color        { resolve(.expense) }
-    var separator: Color      { resolve(.primary).opacity(0.12) }
+    // MARK: - C tokens
+
+    var bg: Color         { resolve(\.bg) }
+    var shell: Color      { resolve(\.shell) }
+    var ring: Color       { resolve(\.ring) }
+    var core: Color       { resolve(\.core) }
+    var core2: Color      { resolve(\.core2) }
+    var highlight: Color  { resolve(\.highlight) }
+    var ink: Color        { resolve(\.ink) }
+    var muted: Color      { resolve(\.muted) }
+    var accent: Color     { resolve(\.accent) }
+    var onAccent: Color   { resolve(\.onAccent) }
+    var accentText: Color { resolve(\.accentText) }
+    var income: Color     { resolve(\.income) }
+    var line: Color       { resolve(\.line) }
+    var glass: Color      { resolve(\.glass) }
+    var pillBg: Color     { resolve(\.pillBg) }
+    var bar: Color        { resolve(\.bar) }
+    var okBg: Color       { resolve(\.okBg) }
+    var okFg: Color       { resolve(\.okFg) }
+    var warnBg: Color     { resolve(\.warnBg) }
+    var warnFg: Color     { resolve(\.warnFg) }
+    var danger: Color     { resolve(\.danger) }
+    var chartOther: Color { resolve(\.chartOther) }
+
+    // MARK: - Legacy tokens (removed in the cleanup task)
+
+    @available(*, deprecated, renamed: "bg")
+    var background: Color     { bg }
+    @available(*, deprecated, renamed: "core")
+    var cardBackground: Color { core }
+    @available(*, deprecated, renamed: "accent")
+    var primary: Color        { accent }
+    @available(*, deprecated, renamed: "ink")
+    var textPrimary: Color    { ink }
+    @available(*, deprecated, renamed: "muted")
+    var textSecondary: Color  { muted }
+    @available(*, deprecated, renamed: "ink")
+    var expense: Color        { ink }
+    @available(*, deprecated, renamed: "line")
+    var separator: Color      { line }
 
     // MARK: - Private
 
-    private enum Token {
-        case background, cardBackground, primary, accent, textPrimary, income, expense
-    }
-
-    private func resolve(_ token: Token) -> Color {
-        switch appearance {
-        case .light:
-            return lightColor(token, for: character)
-        case .dark:
-            return darkColor(token, for: character)
-        case .system:
-            return Color(uiColor: UIColor { [self] traits in
-                UIColor(
-                    traits.userInterfaceStyle == .dark
-                        ? self.darkColor(token, for: self.character)
-                        : self.lightColor(token, for: self.character)
-                )
+    private func resolve(_ key: KeyPath<Palette, String>) -> Color {
+        let character = self.character
+        if preferredColorScheme == nil {
+            return Color(uiColor: UIColor { traits in
+                UIColor(Color(hex: Palette.resolve(character, dark: traits.userInterfaceStyle == .dark)[keyPath: key]))
             })
         }
-    }
-
-    private func lightColor(_ token: Token, for character: ThemeCharacter) -> Color {
-        switch (character, token) {
-        case (.penguin, .background):     return Color(hex: "F0F7FF")
-        case (.penguin, .cardBackground): return Color(hex: "DDEEFF")
-        case (.penguin, .primary):        return Color(hex: "3D9BF0")
-        case (.penguin, .accent):         return Color(hex: "FFA94D")
-        case (.penguin, .textPrimary):    return Color(hex: "1A1410")
-        case (.penguin, .income):         return Color(hex: "1A8A50")
-        case (.penguin, .expense):        return Color(hex: "D93030")
-        case (.dragon, .background):      return Color(hex: "FFF6EC")
-        case (.dragon, .cardBackground):  return Color(hex: "F0EEE9")
-        case (.dragon, .primary):         return Color(hex: "F5BC1A")
-        case (.dragon, .accent):          return Color(hex: "FF8A3D")
-        case (.dragon, .textPrimary):     return Color(hex: "2A1F08")
-        case (.dragon, .income):          return Color(hex: "1A8A50")
-        case (.dragon, .expense):         return Color(hex: "CC3300")
-        }
-    }
-
-    private func darkColor(_ token: Token, for character: ThemeCharacter) -> Color {
-        switch (character, token) {
-        case (.penguin, .background):     return Color(hex: "0A1628")
-        case (.penguin, .cardBackground): return Color(hex: "0D2847")
-        case (.penguin, .primary):        return Color(hex: "3D9BF0")
-        case (.penguin, .accent):         return Color(hex: "FFA94D")
-        case (.penguin, .textPrimary):    return Color(hex: "FFFCF1")
-        case (.penguin, .income):         return Color(hex: "40C8A0")
-        case (.penguin, .expense):        return Color(hex: "FF6B8A")
-        case (.dragon, .background):      return Color(hex: "1C0E08")
-        case (.dragon, .cardBackground):  return Color(hex: "2D1206")
-        case (.dragon, .primary):         return Color(hex: "F5BC1A")
-        case (.dragon, .accent):          return Color(hex: "FF8A3D")
-        case (.dragon, .textPrimary):     return Color(hex: "FFFCF1")
-        case (.dragon, .income):          return Color(hex: "40C8A0")
-        case (.dragon, .expense):         return Color(hex: "FF6B8A")
-        }
+        return Color(hex: Palette.resolve(character, dark: preferredColorScheme == .dark)[keyPath: key])
     }
 }
