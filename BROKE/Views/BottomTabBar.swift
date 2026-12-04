@@ -34,7 +34,7 @@ struct GlassTabBar: View {
                         if selected {
                             Text(item.label)
                                 .font(.jakarta(14, .semibold))
-                                .fixedSize()
+                                .lineLimit(1)
                                 .transition(.opacity)
                         }
                     }
@@ -59,5 +59,7 @@ struct GlassTabBar: View {
         .overlay(Capsule().strokeBorder(theme.ring, lineWidth: 1))
         .shadow(color: .black.opacity(0.18), radius: 20, y: 12)
         .sensoryFeedback(.selection, trigger: selectedTab)
+        // The bar floats over content; past xxLarge it would cover the list, and VoiceOver reads the labels anyway.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 }

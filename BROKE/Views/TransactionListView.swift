@@ -35,6 +35,20 @@ struct TransactionListView: View {
                 PillSegmented(selection: $filterType, options: [(nil, "All"), (.income, "Income"), (.expense, "Expense")])
 
                 LazyVStack(spacing: 14) {
+                    if groupedTransactions.isEmpty {
+                        BezelCard(padding: 24) {
+                            VStack(spacing: 6) {
+                                Text(filterType == .income ? "No income here" : filterType == .expense ? "No expenses here" : "Nothing here yet")
+                                    .font(.jakarta(15, .bold))
+                                    .foregroundStyle(theme.ink)
+                                Text("Try another filter.")
+                                    .font(.jakarta(13))
+                                    .foregroundStyle(theme.muted)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .liftTransition()
+                    }
                     ForEach(groupedTransactions, id: \.key) { section in
                         DaySection(date: section.key, transactions: section.value, namespace: ns)
                             .liftTransition()

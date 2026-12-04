@@ -274,7 +274,7 @@ struct HomeView: View {
                 .opacity(viewModel.isCurrentMonthAndYear ? 0.4 : 1)
                 .accessibilityLabel("Next month")
         }
-        .padding(4)
+        .padding(2)
         .background(Capsule().fill(theme.shell))
         .overlay(Capsule().strokeBorder(theme.ring, lineWidth: 1))
     }
@@ -285,6 +285,8 @@ struct HomeView: View {
             .foregroundStyle(theme.ink)
             .frame(width: 40, height: 40)
             .background(Circle().fill(theme.core))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
     }
 
     private var heroBalanceCard: some View {
@@ -316,8 +318,8 @@ struct HomeView: View {
                 .bezelCore()
 
                 HStack(spacing: 5) {
-                    statTile("In", value: income, text: "+" + income.baht, color: theme.income)
-                    statTile("Out", value: expense, text: "−" + expense.baht, color: theme.ink)
+                    statTile("In", value: income, text: income.signedBaht, color: theme.income)
+                    statTile("Out", value: expense, text: (-expense).signedBaht, color: theme.ink)
                 }
             }
         }
@@ -409,10 +411,46 @@ struct HomeView: View {
 
     private var lazyTransactionList: some View {
         LazyVStack(spacing: 14) {
+            if groupedTransactions.isEmpty {
+                emptyMonth.liftTransition()
+            }
             ForEach(groupedTransactions, id: \.key) { section in
                 DaySection(date: section.key, transactions: section.value, namespace: ns, trackPositions: true)
                     .liftTransition()
             }
+        }
+    }
+
+    private var emptyMonth: some View {
+        BezelCard(padding: 24) {
+            VStack(spacing: 10) {
+                ZStack {
+                    Circle().fill(theme.pillBg)
+                    if theme.hasMascot {
+                        MascotView(size: 52, mood: .sleepy)
+                    } else {
+                        Image(systemName: "tray")
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(theme.muted)
+                    }
+                }
+                .frame(width: 64, height: 64)
+                Text("No transactions in \(viewModel.monthYearString)\(viewModel.isCurrentMonthAndYear ? " yet" : "")")
+                    .font(.jakarta(15, .bold))
+                    .foregroundStyle(theme.ink)
+                    .multilineTextAlignment(.center)
+                Text(viewModel.isCurrentMonthAndYear
+                     ? "Add one with +, or pull down to look for new slips."
+                     : "Nothing was recorded this month.")
+                    .font(.jakarta(13))
+                    .foregroundStyle(theme.muted)
+                    .multilineTextAlignment(.center)
+                if viewModel.isCurrentMonthAndYear {
+                    PillButton("Add transaction", systemImage: "plus") { viewModel.showingAddTransaction = true }
+                        .padding(.top, 4)
+                }
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -422,6 +460,7 @@ struct HomeView: View {
                 .ignoresSafeArea()
                 .onTapGesture { withMotion { showingQuotaAlert = false } }
                 .transition(.opacity)
+                .accessibilityHidden(true)
             BezelCard(padding: 18) {
                 VStack(spacing: 8) {
                     ZStack {
@@ -456,19 +495,25 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
             }
             .frame(width: 300)
-            .accessibilityAddTraits(.isModal)
             .reducibleTransition(.scale(scale: 0.94).combined(with: .opacity))
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { withMotion { showingQuotaAlert = false } }
         .zIndex(2)
     }
 
     // MARK: - Actions
 
     private func changeMonth(forward: Bool) {
-        withMotion(Motion.gentle) {
-            monthForward = forward
-            if forward { viewModel.nextMonth() } else { viewModel.previousMonth() }
-            updateTransactionsList()
+        // Commit the slide direction before the month swap, so the outgoing month leaves the right way too.
+        monthForward = forward
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(16)) // one frame: lets the direction render first
+            withMotion(Motion.gentle) {
+                if forward { viewModel.nextMonth() } else { viewModel.previousMonth() }
+                updateTransactionsList()
+            }
         }
     }
 

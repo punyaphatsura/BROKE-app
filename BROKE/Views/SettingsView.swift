@@ -117,7 +117,7 @@ struct SettingsView: View {
                 }
                 PillSegmented(selection: Binding(
                     get: { theme.appearance },
-                    set: { mode in withMotion(Motion.gentle) { theme.appearance = mode } }
+                    set: { mode in withWindowCrossfade { theme.appearance = mode } }
                 ), options: [(.light, "Light"), (.dark, "Dark"), (.system, "System")])
                 .disabled(theme.character == .normal)
                 .opacity(theme.character == .normal ? 0.4 : 1)
@@ -136,7 +136,7 @@ struct SettingsView: View {
         let selected = theme.character == option
         let swatch: String = option == .normal ? "111317" : (option == .penguin ? "E3EBF6" : "FAF0D2")
         return Button {
-            withMotion(Motion.gentle) { theme.character = option }
+            withWindowCrossfade { theme.character = option }
         } label: {
             VStack(spacing: 8) {
                 ZStack {
@@ -216,6 +216,8 @@ struct SettingsView: View {
                             }
                         }
                         .frame(width: 40, height: 40)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                         .motion(Motion.snappy, value: viewModel.isLoadingQuota)
                     }
                     .buttonStyle(PressableStyle())

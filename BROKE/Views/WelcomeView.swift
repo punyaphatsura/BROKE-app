@@ -29,7 +29,7 @@ struct WelcomeView: View {
                     Image(systemName: "checkmark")
                         .font(.system(size: 52, weight: .semibold))
                         .foregroundStyle(theme.okFg)
-                        .transition(.scale(scale: 0.8).combined(with: .opacity))
+                        .reducibleTransition(.scale(scale: 0.8).combined(with: .opacity))
                 } else {
                     Text("฿")
                         .font(.jakarta(64, .heavy))

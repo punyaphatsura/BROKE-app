@@ -84,6 +84,7 @@ class SettingsViewModel: ObservableObject {
             fileContent = try CSVImportService.readFile(at: url)
         } catch {
             errorMessage = "Read Failed: \(error.localizedDescription)"
+            importMessage = nil
             isImporting = false
             return
         }
@@ -95,6 +96,7 @@ class SettingsViewModel: ObservableObject {
                 importMessage = "Success: \(result.added) added, \(result.updated) updated."
             } catch {
                 errorMessage = "Import Failed: \(error.localizedDescription)"
+                importMessage = nil
             }
             isImporting = false
         }

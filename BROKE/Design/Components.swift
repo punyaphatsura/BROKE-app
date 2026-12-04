@@ -182,7 +182,7 @@ struct PillButton: View {
                 Text(title).font(.jakarta(13, .semibold))
             }
             .padding(.horizontal, 14)
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)
             .foregroundStyle(theme.ink)
             .background(Capsule().fill(theme.pillBg))
             .contentShape(Capsule())
@@ -220,12 +220,13 @@ struct PillSegmented<T: Hashable>: View {
                         .lineLimit(1)
                         .foregroundStyle(selected ? theme.ink : theme.muted)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 40)
+                        .frame(height: 44)
                         .background {
                             if selected {
                                 Capsule()
                                     .fill(theme.core)
                                     .shadow(color: .black.opacity(0.1), radius: 1.5, y: 1)
+                                    .padding(.vertical, 2)
                                     .matchedGeometryEffect(id: "thumb", in: ns)
                             }
                         }
@@ -235,7 +236,8 @@ struct PillSegmented<T: Hashable>: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(4)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
         .background(Capsule().fill(theme.shell))
         .overlay(Capsule().strokeBorder(theme.ring, lineWidth: 1))
         .sensoryFeedback(.selection, trigger: tick)

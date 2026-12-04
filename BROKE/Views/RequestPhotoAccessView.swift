@@ -14,6 +14,8 @@ struct RequestPhotoAccessView: View {
     @State private var accessStatus: PHAuthorizationStatus = .notDetermined
 
     private var granted: Bool { accessStatus == .authorized || accessStatus == .limited }
+    /// Once denied, iOS won't ask again; the only way back is the Settings app.
+    private var blocked: Bool { accessStatus == .denied || accessStatus == .restricted }
 
     var body: some View {
         ScrollView {
@@ -69,11 +71,32 @@ struct RequestPhotoAccessView: View {
                 }
                 .padding(.top, 22)
 
-                VStack(spacing: 6) {
-                    IslandButton(granted ? "Access granted" : "Allow photo access", systemImage: granted ? "checkmark" : "arrow.up.right") {
-                        requestPhotoLibraryAccess()
+                if blocked {
+                    BezelCard {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Eyebrow("Photo access is off", tone: .warn)
+                            Text("Turn it on in Settings, BROKE, Photos. Slips you add by hand still work.")
+                                .font(.jakarta(14))
+                                .foregroundStyle(theme.ink)
+                        }
                     }
-                    .disabled(granted)
+                    .padding(.top, 16)
+                    .liftTransition()
+                }
+
+                VStack(spacing: 6) {
+                    if blocked {
+                        IslandButton("Open Settings", systemImage: "gear") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                    } else {
+                        IslandButton(granted ? "Access granted" : "Allow photo access", systemImage: granted ? "checkmark" : "arrow.up.right") {
+                            requestPhotoLibraryAccess()
+                        }
+                        .disabled(granted)
+                    }
                     Button { dismiss() } label: {
                         Text(granted ? "Close" : "Not now")
                             .font(.jakarta(15, .semibold))
@@ -88,7 +111,7 @@ struct RequestPhotoAccessView: View {
             .padding(.bottom, 24)
         }
         .background(theme.bg.ignoresSafeArea())
-        .motion(Motion.spring, value: granted)
+        .motion(Motion.spring, value: accessStatus)
         .onAppear {
             checkPhotoLibraryAccess()
         }
@@ -103,7 +126,7 @@ struct RequestPhotoAccessView: View {
 
         PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
             DispatchQueue.main.async {
-                self.accessStatus = status
+                withMotion { self.accessStatus = status }
             }
         }
     }

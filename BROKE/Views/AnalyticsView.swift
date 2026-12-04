@@ -219,7 +219,7 @@ struct MonthYearNavigator: View {
                 .disabled(isCurrentMonth)
                 .opacity(isCurrentMonth ? 0.4 : 1)
         }
-        .padding(4)
+        .padding(2)
         .background(Capsule().fill(theme.shell))
         .overlay(Capsule().strokeBorder(theme.ring, lineWidth: 1))
     }
@@ -231,6 +231,8 @@ struct MonthYearNavigator: View {
                 .foregroundStyle(theme.ink)
                 .frame(width: 40, height: 40)
                 .background(Circle().fill(theme.core))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
         .accessibilityLabel(label)
@@ -343,6 +345,23 @@ struct CategoryBreakdownChart: View {
 
     var body: some View {
         BezelCard(padding: 18) {
+            if chartData.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "chart.pie")
+                        .font(.system(size: 26, weight: .medium))
+                        .foregroundStyle(theme.muted)
+                        .frame(width: 64, height: 64)
+                        .background(Circle().fill(theme.pillBg))
+                    Text("No spending in \(contextMonth.formatted(.dateTime.month(.wide)))\(Calendar.current.isDate(contextMonth, equalTo: Date(), toGranularity: .month) ? " yet" : "")")
+                        .font(.jakarta(15, .bold))
+                        .foregroundStyle(theme.ink)
+                    Text("Categories show up here as you add expenses.")
+                        .font(.jakarta(13))
+                        .foregroundStyle(theme.muted)
+                }
+                .frame(maxWidth: .infinity, minHeight: 180)
+                .transition(.opacity)
+            } else {
             VStack(spacing: 16) {
                 Chart(chartData, id: \.category) { item in
                     SectorMark(
@@ -433,6 +452,8 @@ struct CategoryBreakdownChart: View {
                         .foregroundStyle(theme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            }
+            .transition(.opacity)
             }
         }
         .navigationDestination(item: $navigateToCategory) { cat in
@@ -590,8 +611,8 @@ struct SpendingTimingCard: View {
                         modeButton("This month", selected: !byWeekday) { byWeekday = false }
                         modeButton("Avg by day", selected: byWeekday) { byWeekday = true }
                     }
-                    .padding(3)
-                    .background(Capsule().fill(theme.pillBg))
+                    .padding(.horizontal, 3)
+                    .background(Capsule().fill(theme.pillBg).padding(.vertical, 4))
                 }
 
                 ZStack(alignment: .bottom) {
@@ -639,6 +660,8 @@ struct SpendingTimingCard: View {
                 .frame(minHeight: 30)
                 .foregroundStyle(selected ? theme.bg : theme.muted)
                 .background { if selected { Capsule().fill(theme.ink) } }
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])

@@ -31,6 +31,22 @@ func withMotion<R>(_ animation: Animation = Motion.spring, _ body: () throws -> 
     try withAnimation(Motion.resolve(animation, reduceMotion: UIAccessibility.isReduceMotionEnabled), body)
 }
 
+/// Theme / appearance switch: cross-dissolves the whole window so system materials and the colour scheme
+/// (which SwiftUI can't animate) fade together with our own colours instead of flipping.
+@MainActor
+func withWindowCrossfade(_ body: () -> Void) {
+    let window = UIApplication.shared.connectedScenes
+        .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+        .first
+    guard let window else {
+        withMotion(Motion.gentle, body)
+        return
+    }
+    withoutActuallyEscaping(body) { change in
+        UIView.transition(with: window, duration: 0.35, options: [.transitionCrossDissolve, .allowAnimatedContent], animations: change)
+    }
+}
+
 extension AnyTransition {
     static var lift: AnyTransition {
         .opacity
@@ -73,6 +89,11 @@ extension View {
 
     func liftTransition() -> some View {
         modifier(ReducibleTransition(transition: .lift))
+    }
+
+    /// `.lift` carrying its own delayed spring, so inserted siblings arrive one after another.
+    func liftTransition(delay: Double) -> some View {
+        modifier(ReducibleTransition(transition: .lift.animation(Motion.spring.delay(delay))))
     }
 
     func monthSlideTransition(forward: Bool) -> some View {

@@ -63,6 +63,7 @@ struct AddTransactionView: View {
 
     @State private var isCategoryExpanded: Bool = false
     @FocusState private var focusedField: Field?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var smoothImage
     @Namespace private var ns
     @Namespace private var chips
@@ -79,6 +80,15 @@ struct AddTransactionView: View {
     init(slipData: SlipData? = nil, transactionToEdit: Transaction? = nil) {
         self.slipData = slipData
         self.transactionToEdit = transactionToEdit
+    }
+
+    /// Amount type size: shrinks as the typed value grows so it always fits the card.
+    static func amountFontSize(for text: String) -> CGFloat {
+        switch text.count {
+        case ..<7: return 56
+        case 7..<10: return 44
+        default: return 34
+        }
     }
 
     private var title: String {
@@ -131,21 +141,28 @@ struct AddTransactionView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .background(theme.bg)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    IslandButton(transactionToEdit == nil && slipData == nil ? "Save transaction" : "Save", systemImage: "checkmark") {
-                        saveTransaction()
+                    // While typing, the keyboard bar carries Save; the floating button steps aside so it
+                    // doesn't ride up on the keyboard and cover the field being edited.
+                    if focusedField == nil {
+                        IslandButton(transactionToEdit == nil && slipData == nil ? "Save transaction" : "Save", systemImage: "checkmark") {
+                            saveTransaction()
+                        }
+                        .disabled(Double(amount) == nil)
+                        .opacity(Double(amount) == nil ? 0.5 : 1)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                        .reducibleTransition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    .disabled(Double(amount) == nil)
-                    .opacity(Double(amount) == nil ? 0.5 : 1)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
                 }
+                .motion(Motion.snappy, value: focusedField == nil)
                 .toolbar(.hidden, for: .navigationBar)
                 .toolbar {
-                    ToolbarItem(placement: .keyboard) {
-                        HStack {
-                            Spacer()
-                            Button("Done") { focusedField = nil }
-                        }
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Button("Done") { focusedField = nil }
+                        Spacer()
+                        Button("Save") { saveTransaction() }
+                            .fontWeight(.bold)
+                            .disabled(Double(amount) == nil)
                     }
                 }
             }
@@ -160,7 +177,7 @@ struct AddTransactionView: View {
             .smoothSheet(isPresented: $showDatePicker, source: "date", in: ns, detents: [.height(520)]) {
                 datePickerSheet
             }
-            .smoothSheet(isPresented: $showSubTextInput, source: "paste", in: ns, detents: [.medium, .large]) {
+            .smoothSheet(isPresented: $showSubTextInput, source: "paste", in: ns) {
                 pasteSheet
             }
 
@@ -203,7 +220,7 @@ struct AddTransactionView: View {
                     Text("฿").font(.jakarta(34, .bold)).foregroundStyle(theme.muted)
                     TextField("0", text: $amount)
                         .keyboardType(.decimalPad)
-                        .font(.jakarta(56, .bold))
+                        .font(.jakarta(Self.amountFontSize(for: amount), .bold))
                         .monospacedDigit()
                         .foregroundStyle(type == .income ? theme.income : theme.ink)
                         .fixedSize()
@@ -211,6 +228,8 @@ struct AddTransactionView: View {
                         .accessibilityLabel("Amount in baht")
                 }
                 .frame(maxWidth: .infinity)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .motion(Motion.snappy, value: Self.amountFontSize(for: amount))
                 HStack(spacing: 6) {
                     Button { showDatePicker = true } label: {
                         Label(dateFormatted, systemImage: "calendar")
@@ -219,6 +238,8 @@ struct AddTransactionView: View {
                             .frame(minHeight: 34)
                             .foregroundStyle(theme.ink)
                             .background(Capsule().fill(theme.pillBg))
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(PressableStyle())
                     .matchedTransitionSource(id: "date", in: ns)
@@ -233,6 +254,8 @@ struct AddTransactionView: View {
                             .frame(minHeight: 34)
                             .foregroundStyle(theme.ink)
                             .background(Capsule().fill(theme.pillBg))
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
                     }
                 }
             }
@@ -291,8 +314,7 @@ struct AddTransactionView: View {
                     .buttonStyle(PressableStyle())
                     .accessibilityLabel(tile.name)
                     .accessibilityAddTraits(tile.selected ? .isSelected : [])
-                    .liftTransition()
-                    .motion(Motion.spring.delay(Double(index) * 0.02), value: isCategoryExpanded)
+                    .liftTransition(delay: Double(index) * 0.02)
                 }
                 if type == .expense {
                     Button {
@@ -352,7 +374,7 @@ struct AddTransactionView: View {
                             Text(options[i].1)
                                 .font(.jakarta(13, .semibold))
                                 .padding(.horizontal, 14)
-                                .frame(minHeight: 38)
+                                .frame(minHeight: 44)
                                 .foregroundStyle(selected ? theme.bg : theme.ink)
                                 .background {
                                     if selected {
@@ -464,6 +486,8 @@ struct AddTransactionView: View {
                 }
             } label: {
                 CategoryIcon(systemImage: draft.wrappedValue.category.icon, hex: draft.wrappedValue.category.hex, size: 32)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Item category: \(draft.wrappedValue.category.displayName)")
 
@@ -663,62 +687,16 @@ struct AddTransactionView: View {
     }
 
     private var pasteSheet: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Button {
-                    subTextParseError = nil
-                    showSubTextInput = false
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(theme.ink)
-                        .frame(width: 44, height: 44)
-                        .background(Circle().fill(theme.core))
-                        .overlay(Circle().strokeBorder(theme.ring, lineWidth: 1))
-                }
-                .buttonStyle(PressableStyle())
-                .accessibilityLabel("Cancel")
-                Spacer()
-                Text("Fill items from a list").font(.jakarta(16, .bold)).foregroundStyle(theme.ink)
-                Spacer()
-                Color.clear.frame(width: 44, height: 44)
-            }
-
-            BezelShell {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("One item per line: category, place, amount. Tabs from a spreadsheet work too.")
-                        .font(.jakarta(13))
-                        .foregroundStyle(theme.muted)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 8)
-                        .padding(.bottom, 10)
-                    TextEditor(text: $rawSubText)
-                        .font(.system(.body, design: .monospaced))
-                        .scrollContentBackground(.hidden)
-                        .frame(minHeight: 160)
-                        .padding(12)
-                        .bezelCore()
-                        .accessibilityLabel("List of items")
-                }
-            }
-
-            if let err = subTextParseError {
-                Label(err, systemImage: "exclamationmark.triangle")
-                    .font(.jakarta(13, .semibold))
-                    .foregroundStyle(theme.warnFg)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(Capsule().fill(theme.warnBg))
-                    .liftTransition()
-            }
-
-            IslandButton("Read with Gemini", systemImage: "sparkles", isBusy: isParsingSubText) {
-                parseSubText()
-            }
-            .disabled(rawSubText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .padding(16)
-        .motion(Motion.spring, value: subTextParseError)
+        PasteListSheet(
+            text: $rawSubText,
+            isParsing: isParsingSubText,
+            error: subTextParseError,
+            onCancel: {
+                subTextParseError = nil
+                showSubTextInput = false
+            },
+            onRead: parseSubText
+        )
     }
 
     // MARK: - Fullscreen Overlay (same hierarchy)
@@ -780,7 +758,8 @@ struct AddTransactionView: View {
 
     private func openSlip() {
         focusedField = nil
-        showZoom = false
+        // Reduce Motion: show the zoomable view straight away so nothing flies out of the thumbnail; it just fades in.
+        showZoom = reduceMotion
         withMotion { isShowSlip = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
             if isShowSlip { showZoom = true }
@@ -788,7 +767,7 @@ struct AddTransactionView: View {
     }
 
     private func closeSlip() {
-        showZoom = false
+        if !reduceMotion { showZoom = false }
         withMotion { isShowSlip = false }
     }
 
@@ -1083,6 +1062,102 @@ struct AddTransactionView: View {
 
             func viewForZooming(in scrollView: UIScrollView) -> UIView? {
                 return scrollView.subviews.first
+            }
+        }
+    }
+}
+
+/// "Fill items from a list" sheet. Its own view so it owns its focus: @FocusState doesn't cross into a sheet.
+private struct PasteListSheet: View {
+    @EnvironmentObject var theme: ThemeManager
+    @Binding var text: String
+    let isParsing: Bool
+    let error: String?
+    let onCancel: () -> Void
+    let onRead: () -> Void
+    @FocusState private var focused: Bool
+
+    private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        // Full height + scroll so the field and its button stay reachable above the keyboard.
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Button(action: onCancel) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(theme.ink)
+                                .frame(width: 44, height: 44)
+                                .background(Circle().fill(theme.core))
+                                .overlay(Circle().strokeBorder(theme.ring, lineWidth: 1))
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityLabel("Cancel")
+                        Spacer()
+                        Text("Fill items from a list").font(.jakarta(16, .bold)).foregroundStyle(theme.ink)
+                        Spacer()
+                        Color.clear.frame(width: 44, height: 44)
+                    }
+
+                    BezelShell {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("One item per line: category, place, amount. Tabs from a spreadsheet work too.")
+                                .font(.jakarta(13))
+                                .foregroundStyle(theme.muted)
+                                .padding(.horizontal, 12)
+                                .padding(.top, 8)
+                                .padding(.bottom, 10)
+                            TextEditor(text: $text)
+                                .font(.system(.body, design: .monospaced))
+                                .scrollContentBackground(.hidden)
+                                .focused($focused)
+                                .frame(minHeight: 160)
+                                .padding(12)
+                                .bezelCore()
+                                .accessibilityLabel("List of items")
+                        }
+                    }
+
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.jakarta(13, .semibold))
+                            .foregroundStyle(theme.warnFg)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(Capsule().fill(theme.warnBg))
+                            .liftTransition()
+                    }
+
+                    IslandButton("Read with Gemini", systemImage: "sparkles", isBusy: isParsing) {
+                        focused = false
+                        onRead()
+                    }
+                    .disabled(isEmpty)
+                }
+                .padding(16)
+                .motion(Motion.spring, value: error)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(theme.bg)
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Button("Done") { focused = false }
+                    Spacer()
+                    Button("Read with Gemini") {
+                        focused = false
+                        onRead()
+                    }
+                    .fontWeight(.bold)
+                    .disabled(isParsing || isEmpty)
+                }
+            }
+            .task {
+                // Focus once the zoom-in has landed; focusing mid-transition is dropped.
+                try? await Task.sleep(for: .milliseconds(500))
+                focused = true
             }
         }
     }

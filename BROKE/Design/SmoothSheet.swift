@@ -3,7 +3,9 @@
 import SwiftUI
 
 private struct SmoothSheetStyle: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Read once when the sheet appears: switching branches later would give the content
+    /// a new identity and wipe its state (e.g. a half-filled form).
+    @State private var reduceMotion = UIAccessibility.isReduceMotionEnabled
     @EnvironmentObject var theme: ThemeManager
     let source: AnyHashable
     let namespace: Namespace.ID
@@ -11,6 +13,7 @@ private struct SmoothSheetStyle: ViewModifier {
 
     func body(content: Content) -> some View {
         Group {
+            // Under Reduce Motion the system presentation is used; it honours "Prefer Cross-Fade Transitions".
             if reduceMotion {
                 content
             } else {
@@ -35,7 +38,8 @@ func afterSheetDismiss(delay: Duration = .milliseconds(150), _ body: @escaping @
 }
 
 private struct ZoomPush: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Read once per pushed view, for the same identity reason as SmoothSheetStyle.
+    @State private var reduceMotion = UIAccessibility.isReduceMotionEnabled
     let source: AnyHashable
     let namespace: Namespace.ID
 

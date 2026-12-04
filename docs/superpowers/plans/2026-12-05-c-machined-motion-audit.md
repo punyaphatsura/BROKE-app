@@ -65,3 +65,44 @@ bare .easeInOut/.spring/.linear outside Motion  -> none
 - **The mascot hop never ran.** The final review found it was dead code, because Home wrapped the mascot in a Button instead of passing `onTap`. Fixed.
 - **Saving inserted the row too early.** It was inserted in the same update as the dismissal. Fixed: `afterSheetDismiss` waits 150 ms (test `runsAfterTheDismissUpdateNotImmediately`).
 - **The category stagger ignored Reduce Motion.** It used `.animation(...)` and now uses `.motion(...)`.
+
+## Follow-up: review minors, keyboard and other states (2026-12-05)
+
+**Review minors, all fixed:**
+
+- **Month slide direction.** The direction is committed one frame before the month swap.
+- **Reduce Motion:**
+  - The mascot and Welcome swaps cross-fade.
+  - The slip viewer fades instead of flying out of the thumbnail.
+  - Sheets and pushes use the system presentation, which honours "Prefer Cross-Fade Transitions".
+- **Category grid stagger.** Each tile's transition carries its own delayed spring.
+- **Sheet state under Reduce Motion.** It is read once per sheet or push, so toggling the setting no longer resets a half-filled form.
+- **44 pt hit targets** on:
+  - the date and bank pills
+  - chips and category menus
+  - the segmented controls and pill buttons
+  - the month chevrons
+  - the quota refresh button
+  - the Insights mode switch
+- **Dynamic Type:**
+  - The tab bar is capped at xxLarge and no longer uses `fixedSize`.
+  - The amount shrinks for long values (`amountFontSize`), and its row is capped at xxLarge.
+- **Quota dialog.** The whole overlay is modal for VoiceOver, has an escape action, and the dim layer is hidden from VoiceOver.
+- **Theme and appearance switch.** It is a whole-window cross-dissolve (`withWindowCrossfade`), so the glass and colour scheme fade with the colours.
+
+**Keyboard:**
+
+- **Add/Edit form.** While a field is focused, the floating Save button slides away and the keyboard bar shows Done and Save.
+- **Paste sheet:**
+  - It opens full height, scrolls, and focuses the field once the zoom lands. It is now its own view, because `@FocusState` doesn't cross into a sheet.
+  - The keyboard bar shows Done and "Read with Gemini".
+
+**Other states:**
+
+- **Empty month:**
+  - Home shows the mascot or a tray, with "Add transaction" for the current month.
+  - The Insights donut shows "No spending in <month>".
+- **Empty filter results** in the category detail and drill-down lists.
+- **Photo access denied or restricted.** The sheet explains it and offers Open Settings.
+- **Failed CSV import.** The progress message is cleared, so it no longer shows as a green success (test `failedImportClearsProgressMessage`).
+- **Zero totals** show as `฿0`, with no `+` or `−`.

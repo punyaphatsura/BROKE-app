@@ -110,6 +110,8 @@ struct TransactionRow: View {
                     }
                 } label: {
                     CategoryIcon(systemImage: category.icon, hex: category.hex)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Category: \(category.displayName). Change category")
             }
@@ -127,6 +129,8 @@ struct TransactionRow: View {
                     }
                 } label: {
                     CategoryIcon(systemImage: category.icon, hex: category.hex)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Category: \(category.displayName). Change category")
             }
@@ -138,6 +142,7 @@ struct TransactionRow: View {
                     .foregroundStyle(theme.accentText)
             }
             .frame(width: 38, height: 38)
+            .frame(width: 44, height: 44)
         }
     }
 }

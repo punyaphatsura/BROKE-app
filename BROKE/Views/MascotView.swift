@@ -49,7 +49,7 @@ struct MascotView: View {
                 .scaleEffect(size / 100)
                 .frame(width: size, height: size)
                 .id(character)
-                .transition(.scale(scale: 0.8).combined(with: .opacity))
+                .reducibleTransition(.scale(scale: 0.8).combined(with: .opacity))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     guard let onTap else { return }
