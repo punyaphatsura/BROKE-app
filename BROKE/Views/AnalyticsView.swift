@@ -11,12 +11,14 @@ import Charts
 struct AnalyticsView: View {
     @EnvironmentObject var transactionStore: TransactionStore
     @EnvironmentObject var theme: ThemeManager
-    
+    @EnvironmentObject var feedback: FeedbackCenter
+
     // MARK: - State
     @State private var currentDate = Date()
     @State private var selectedTab: TransactionType = .expense
+    @State private var didReact = false
     @AppStorage("analytics.includeOneOff") private var includeOneOff = true
-    
+
     // MARK: - 1. Monthly Summary (& Data Prep)
 
     /// Reimbursable / lent money is never own spending; one-off outliers are optional.
@@ -27,7 +29,7 @@ struct AnalyticsView: View {
     private var hasOneOff: Bool {
         transactionStore.getAllTransactions().contains { $0.isOneOff }
     }
-    
+
     private func getTransactions(for date: Date) -> [Transaction] {
         let calendar = Calendar.current
         let year = calendar.component(.year, from: date)
@@ -39,11 +41,11 @@ struct AnalyticsView: View {
             return tYear == year && tMonth == month
         }
     }
-    
+
     private var currentMonthTransactions: [Transaction] {
         getTransactions(for: currentDate)
     }
-    
+
     // Filtered by selected Tab; annual expenses scaled to ÷12 so chart matches summary stats
     private var chartTransactions: [Transaction] {
         currentMonthTransactions.filter { $0.type == selectedTab }.map { tx in
@@ -62,7 +64,7 @@ struct AnalyticsView: View {
         let expense = regularExpense + annualBurden
         return (income, expense, income - expense)
     }
-    
+
     // MARK: - 3. Previous Months Data
 
     // Get last 3 months dates (excluding current)
@@ -82,207 +84,228 @@ struct AnalyticsView: View {
         return annualExpenses(from: ownTransactions, year: year)
     }
 
+    private var monthTitle: String {
+        currentDate.formatted(.dateTime.month(.wide).year())
+    }
+
     // MARK: - Body
     var body: some View {
         ScrollView {
-            VStack(spacing: 24) {
-                // 1. How much this month?
-                MonthYearNavigator(currentDate: $currentDate)
+            VStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Eyebrow(monthTitle)
+                        .contentTransition(.opacity)
+                    Text("Insights")
+                        .font(.jakarta(34, .heavy))
+                        .tracking(-1.3)
+                        .foregroundStyle(theme.ink)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 4)
+
+                HStack(spacing: 8) {
+                    MonthYearNavigator(currentDate: $currentDate)
+                    TypeFilterTabs(selectedTab: $selectedTab)
+                }
+
                 SummaryStatsBoard(stats: monthStats)
 
                 if hasOneOff {
                     Toggle(isOn: $includeOneOff) {
                         Text("Include one-off expenses")
-                            .font(.subheadline)
-                            .foregroundColor(theme.textPrimary)
+                            .font(.jakarta(14, .medium))
+                            .foregroundStyle(theme.ink)
                     }
-                    .tint(theme.accent)
-                    .padding(.horizontal)
+                    .toggleStyle(PillSwitchStyle())
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: 44)
                 }
 
-                // 2. Am I spending more or less lately?
-                ExpenseTrendChart(
-                    transactions: flattenTransactions(ownTransactions),
-                    currentDate: currentDate
-                )
-
-                // 3. Where did it go? (filter + donut)
-                TypeFilterTabs(selectedTab: $selectedTab)
-                CategoryBreakdownChart(
-                    transactions: chartTransactions,
-                    contextMonth: currentDate,
-                    contextType: selectedTab,
-                    totalAmount: selectedTab == .expense ? monthStats.expense : (selectedTab == .income ? monthStats.income : 0)
-                )
-
-                // Expense-only sections
                 if selectedTab == .expense {
-                    // 4. When do I spend?
+                    CategoryBreakdownChart(
+                        transactions: chartTransactions,
+                        contextMonth: currentDate,
+                        contextType: selectedTab,
+                        totalAmount: monthStats.expense
+                    )
+                    .liftTransition()
+
+                    // Am I spending more or less lately?
+                    ExpenseTrendChart(
+                        transactions: flattenTransactions(ownTransactions),
+                        currentDate: currentDate
+                    )
+                    .liftTransition()
+
                     SpendingTimingCard(
                         transactions: currentMonthTransactions,
                         currentDate: currentDate
                     )
+                    .liftTransition()
 
-                    // 5. Biggest hits
                     TopTransactionsList(transactions: chartTransactions)
+                        .liftTransition()
 
-                    // 6. Category deep-dive
                     CategoryPerformanceList(
                         currentTransactions: chartTransactions,
                         previous3Months: previous3Months,
                         ownTransactions: ownTransactions
                     )
+                    .liftTransition()
 
-                    // 7. Annual expenses
                     if !annualTransactionsForYear.isEmpty {
                         AnnualExpensesSection(
                             transactions: annualTransactionsForYear,
                             year: Calendar.current.component(.year, from: currentDate)
                         )
+                        .liftTransition()
                     }
+                } else {
+                    IncomeBreakdownChart(transactions: chartTransactions, total: monthStats.income)
+                        .liftTransition()
                 }
-
-                Spacer(minLength: 50)
             }
-            .padding(.vertical)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 110)
+            .motion(Motion.spring, value: includeOneOff)
         }
-        .background(theme.background.ignoresSafeArea())
-        .navigationBarTitleDisplayMode(.inline)
+        .background(theme.bg.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear(perform: reactIfUnderAverage)
+    }
+
+    /// Celebrate once when this month's spending is below the mean of the previous 6 months.
+    private func reactIfUnderAverage() {
+        guard !didReact, Calendar.current.isDate(currentDate, equalTo: Date(), toGranularity: .month) else { return }
+        let totals = expenseTotals(from: flattenTransactions(ownTransactions), months: 7, referenceDate: Date())
+        guard totals.count == 7, let current = totals.last?.total else { return }
+        let previous = totals.dropLast().map(\.total)
+        let mean = previous.reduce(0, +) / Double(previous.count)
+        guard mean > 0, current < mean else { return }
+        didReact = true
+        let percent = Int(((1 - current / mean) * 100).rounded())
+        feedback.react(.underAverage(percent: percent), character: theme.character)
     }
 }
 
 // MARK: - Components
 
-// 1. Month Navigator (Kept similar)
+/// Previous/next month pill.
 struct MonthYearNavigator: View {
     @Binding var currentDate: Date
     @EnvironmentObject var theme: ThemeManager
 
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "MMM yy"
-        return f
-    }()
-
-    private var dateString: String {
-        Self.dateFormatter.string(from: currentDate)
+    private var isCurrentMonth: Bool {
+        Calendar.current.isDate(currentDate, equalTo: Date(), toGranularity: .month)
     }
-    
+
     func changeMonth(by value: Int) {
         if let newDate = Calendar.current.date(byAdding: .month, value: value, to: currentDate) {
-            currentDate = newDate
+            withMotion(Motion.gentle) { currentDate = newDate }
         }
     }
-    
+
     var body: some View {
-        HStack {
-            Button(action: { changeMonth(by: -1) }) {
-                Image(systemName: "chevron.left")
-                    .foregroundColor(theme.textPrimary)
-                    .padding()
-            }
-            Spacer()
-            HStack(spacing: 8) {
-                Image(systemName: "calendar")
-                    .foregroundColor(theme.accent)
-                Text(dateString)
-                    .font(.title3)
-                    .fontWeight(.bold)
-            }
-            Spacer()
-            Button(action: { changeMonth(by: 1) }) {
-                Image(systemName: "chevron.right")
-                    .foregroundColor(theme.textPrimary)
-                    .padding()
-            }
+        HStack(spacing: 4) {
+            chevron("chevron.left", label: "Previous month") { changeMonth(by: -1) }
+            Spacer(minLength: 0)
+            Text(currentDate.formatted(.dateTime.month(.abbreviated)))
+                .font(.jakarta(13, .semibold))
+                .foregroundStyle(theme.ink)
+                .contentTransition(.opacity)
+            Spacer(minLength: 0)
+            chevron("chevron.right", label: "Next month") { changeMonth(by: 1) }
+                .disabled(isCurrentMonth)
+                .opacity(isCurrentMonth ? 0.4 : 1)
         }
-        .padding(.horizontal)
+        .padding(4)
+        .background(Capsule().fill(theme.shell))
+        .overlay(Capsule().strokeBorder(theme.ring, lineWidth: 1))
+    }
+
+    private func chevron(_ name: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(theme.ink)
+                .frame(width: 40, height: 40)
+                .background(Circle().fill(theme.core))
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityLabel(label)
     }
 }
 
-// 2. Summary Stats (Kept similar)
+/// Bento: left over (tall) beside in and out.
 struct SummaryStatsBoard: View {
     let stats: (income: Double, expense: Double, balance: Double)
     @EnvironmentObject var theme: ThemeManager
-    
+
+    private var shareOfIncome: String {
+        guard stats.income > 0 else { return "No income yet" }
+        return "\(Int((stats.balance / stats.income * 100).rounded()))% of what came in"
+    }
+
     var body: some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 0) {
-                // Income
-                VStack(spacing: 4) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.down")
-                            .font(.caption)
-                        Text("Income")
-                            .font(.caption)
-                    }
-                    .foregroundColor(theme.textSecondary)
-                    Text(stats.income.formattedCurrency)
-                        .font(.headline)
-                        .foregroundColor(theme.income)
+        BezelShell {
+            HStack(spacing: 5) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Left over").font(.jakarta(12)).foregroundStyle(theme.muted)
+                    Spacer(minLength: 16)
+                    Text((stats.balance < 0 ? "−" : "") + stats.balance.baht)
+                        .font(.jakarta(30, .heavy))
+                        .tracking(-1.2)
+                        .monospacedDigit()
+                        .foregroundStyle(stats.balance < 0 ? theme.danger : theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .rollingNumber(stats.balance)
+                    Text(shareOfIncome).font(.jakarta(12)).foregroundStyle(theme.muted)
                 }
-                .frame(maxWidth: .infinity)
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .bezelCore()
 
-                Divider().frame(height: 30)
-
-                // Expense
-                VStack(spacing: 4) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.up")
-                            .font(.caption)
-                        Text("Expense")
-                            .font(.caption)
-                    }
-                    .foregroundColor(theme.textSecondary)
-                    Text(stats.expense.formattedCurrency)
-                        .font(.headline)
-                        .foregroundColor(theme.expense)
+                VStack(spacing: 5) {
+                    tile("In", stats.income, color: theme.income)
+                    tile("Out", stats.expense, color: theme.ink)
                 }
                 .frame(maxWidth: .infinity)
             }
-
-            Text("Balance \(stats.balance.formattedCurrency)")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(stats.balance < 0 ? theme.expense : theme.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal)
+    }
+
+    private func tile(_ label: String, _ value: Double, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.jakarta(12)).foregroundStyle(theme.muted)
+            Text(value.baht)
+                .font(.jakarta(17, .bold))
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .rollingNumber(value)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .bezelCore(fill: theme.core2)
     }
 }
 
-// 3. Filter Tabs (Kept similar)
+/// Spending / Income switch.
 struct TypeFilterTabs: View {
     @Binding var selectedTab: TransactionType
-    @EnvironmentObject var theme: ThemeManager
-    
-    var body: some View {
-        HStack(spacing: 0) {
-            filterButton(title: "Expense", type: .expense)
-            filterButton(title: "Income", type: .income)
-        }
-        .background(theme.cardBackground)
-        .cornerRadius(8)
-        .padding(.horizontal)
-    }
 
-    private func filterButton(title: String, type: TransactionType) -> some View {
-        Button(action: {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                selectedTab = type
-            }
-        }) {
-            Text(title)
-                .font(.subheadline)
-                .fontWeight(selectedTab == type ? .semibold : .regular)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity)
-                .background(selectedTab == type ? theme.primary : Color.clear)
-                .foregroundColor(selectedTab == type ? theme.background : theme.textPrimary)
-                .cornerRadius(8)
-        }
+    var body: some View {
+        PillSegmented(selection: $selectedTab, options: [(.expense, "Spending"), (.income, "Income")])
+            .frame(width: 196)
     }
 }
 
-// 4. Category Breakdown (Updated with Top 2 Caption)
+/// Expense donut in category colours, with a 2-column legend that opens each category.
 struct CategoryBreakdownChart: View {
     let transactions: [Transaction]
     let contextMonth: Date
@@ -290,160 +313,161 @@ struct CategoryBreakdownChart: View {
     let totalAmount: Double
 
     @State private var lastSelectedCategory: ExpenseCategory?
-    @State private var navigateToCategoryKey: String? // Trick for programmatic nav
+    @State private var navigateToCategory: ExpenseCategory?
     @EnvironmentObject var theme: ThemeManager
-    
+    @Namespace private var ns
+
     // Helper to find filtered transactions for navigation
     private func transactionsFor(_ category: ExpenseCategory) -> [Transaction] {
         transactions.filter { $0.categoryId == category }
     }
-    
-    private var groupedData: [(category: ExpenseCategory, amount: Double)] {
+
+    private var chartData: [(category: ExpenseCategory, amount: Double)] {
         let grouped = Dictionary(grouping: transactions, by: { $0.categoryId ?? .others })
         return grouped.map { (key, value) in
             (key, value.reduce(0.0) { $0 + $1.amount })
         }.sorted { $0.amount > $1.amount }
     }
-    
-    private var chartData: [(category: ExpenseCategory, amount: Double)] {
-       let top = groupedData
-       return Array(top)
-    }
-    
+
+    private var chartTotal: Double { chartData.reduce(0.0) { $0 + $1.amount } }
+
     // Top 2 Logic
     private var top2Caption: String {
-        let top2 = groupedData.prefix(2)
-        if top2.count < 2 { return "" }
-        if totalAmount == 0 { return "" }
-        
+        let top2 = chartData.prefix(2)
+        if top2.count < 2 || totalAmount == 0 { return "" }
         let sumTop2 = top2.reduce(0.0) { $0 + $1.amount }
         let pct = Int((sumTop2 / totalAmount) * 100)
-        let names = top2.map { $0.category.displayName }.joined(separator: " + ")
-        
-        return "\(names) = \(pct)% of your spending"
+        let names = top2.map { $0.category.displayName }.joined(separator: " and ")
+        return "\(names) are \(pct)% of your spending"
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            // Invisible Link for Selection
-            NavigationLink(
-                destination: Group {
-                    if let catName = navigateToCategoryKey, let cat = ExpenseCategory(rawValue: catName) {
-                        CategoryDetailView(category: cat, transactions: transactionsFor(cat))
-                    } else {
-                        EmptyView()
-                    }
-                },
-                isActive: Binding(
-                    get: { navigateToCategoryKey != nil },
-                    set: { if !$0 { navigateToCategoryKey = nil } }
-                )
-            ) { EmptyView() }
-
-            Chart(chartData, id: \.category) { item in
-                SectorMark(
-                    angle: .value("Amount", item.amount),
-                    innerRadius: .ratio(0.65),
-                    angularInset: 2
-                )
-                .cornerRadius(6)
-                .foregroundStyle(item.category.color)
-                // Highlight logic: Use persisted category
-                .opacity(lastSelectedCategory == nil || lastSelectedCategory == item.category ? 1.0 : 0.3)
-            }
-            .chartBackground { proxy in
-                GeometryReader { geo in
-                    VStack(spacing: 2) {
-                        if let cat = lastSelectedCategory, let item = chartData.first(where: { $0.category == cat }) {
-                            Text(cat.displayName)
-                                .font(.headline)
-                                .foregroundColor(theme.textSecondary)
-                            Text(item.amount.formattedCurrency)
-                                .font(.title2)
-                                .fontWeight(.bold)
-                                .foregroundColor(theme.textPrimary)
-                            Text("\(Int((item.amount / totalAmount) * 100))%")
-                                .font(.caption)
-                                .foregroundColor(theme.textSecondary)
-                            Image(systemName: "chevron.right.circle.fill")
-                                .font(.caption)
-                                .foregroundColor(theme.accent.opacity(0.8))
-                                .padding(.top, 2)
-                        } else {
-                            Text("Total")
-                                .font(.headline)
-                                .foregroundColor(theme.textSecondary)
-                            Text(totalAmount.formattedCurrency)
-                                .font(.title2)
-                                .fontWeight(.bold)
-                                .foregroundColor(theme.textPrimary)
+        BezelCard(padding: 18) {
+            VStack(spacing: 16) {
+                Chart(chartData, id: \.category) { item in
+                    SectorMark(
+                        angle: .value("Amount", item.amount),
+                        innerRadius: .ratio(0.72),
+                        angularInset: 1.5
+                    )
+                    .cornerRadius(4)
+                    .foregroundStyle(item.category.color)
+                    .opacity(lastSelectedCategory == nil || lastSelectedCategory == item.category ? 1.0 : 0.3)
+                }
+                .chartBackground { _ in
+                    GeometryReader { geo in
+                        VStack(spacing: 2) {
+                            if let cat = lastSelectedCategory, let item = chartData.first(where: { $0.category == cat }) {
+                                Text(cat.displayName).font(.jakarta(12)).foregroundStyle(theme.muted)
+                                Text(item.amount.baht)
+                                    .font(.jakarta(22, .heavy))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.ink)
+                                    .rollingNumber(item.amount)
+                                Text("\(Int((item.amount / max(totalAmount, 1)) * 100))%  ›")
+                                    .font(.jakarta(12, .semibold))
+                                    .foregroundStyle(theme.accentText)
+                            } else {
+                                Text(totalAmount.baht)
+                                    .font(.jakarta(22, .heavy))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.ink)
+                                    .rollingNumber(totalAmount)
+                                Text("spent").font(.jakarta(12)).foregroundStyle(theme.muted)
+                            }
                         }
+                        .position(x: geo.size.width / 2, y: geo.size.height / 2)
                     }
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 }
-            }
-            .chartOverlay { proxy in
-                GeometryReader { geo in
-                    Color.clear
-                        .contentShape(Circle())
-                        .gesture(
-                            SpatialTapGesture()
-                                .onEnded { value in
-                                    handleTap(at: value.location, in: geo.size)
-                                }
-                        )
-                        .gesture(
-                            DragGesture()
-                                .onChanged { value in
-                                    handleDrag(at: value.location, in: geo.size)
-                                }
-                        )
+                .chartOverlay { _ in
+                    GeometryReader { geo in
+                        Color.clear
+                            .contentShape(Circle())
+                            .gesture(SpatialTapGesture().onEnded { value in handleTap(at: value.location, in: geo.size) })
+                            .gesture(DragGesture().onChanged { value in handleDrag(at: value.location, in: geo.size) })
+                    }
                 }
-            }
-            .frame(height: 250)
-            
-            // Insight Line
-            if !top2Caption.isEmpty {
-                Text(top2Caption)
-                    .font(.caption)
-                    .foregroundColor(theme.textSecondary)
-                    .padding(.top, 4)
+                .frame(height: 220)
+                .matchedTransitionSource(id: "donut", in: ns)
+                .motion(Motion.spring, value: chartData.map(\.amount))
+                .motion(Motion.snappy, value: lastSelectedCategory)
+                .accessibilityLabel("Spending by category")
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                    ForEach(chartData, id: \.category) { item in
+                        NavigationLink {
+                            CategoryDetailView(category: item.category, transactions: transactionsFor(item.category))
+                                .zoomPush(from: item.category, in: ns)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle().fill(item.category.color).frame(width: 10, height: 10)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(item.category.displayName)
+                                        .font(.jakarta(12))
+                                        .foregroundStyle(theme.ink)
+                                        .lineLimit(1)
+                                    Text(item.amount.baht)
+                                        .font(.jakarta(13, .bold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(theme.ink)
+                                }
+                                Spacer(minLength: 0)
+                                Text("\(Int((item.amount / max(chartTotal, 1)) * 100))%")
+                                    .font(.jakarta(11))
+                                    .foregroundStyle(theme.muted)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(theme.pillBg))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressableStyle())
+                        .matchedTransitionSource(id: item.category, in: ns)
+                        .liftTransition()
+                    }
+                }
+
+                if !top2Caption.isEmpty {
+                    Text(top2Caption)
+                        .font(.jakarta(12))
+                        .foregroundStyle(theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
-        .padding(.horizontal)
+        .navigationDestination(item: $navigateToCategory) { cat in
+            CategoryDetailView(category: cat, transactions: transactionsFor(cat))
+                .zoomPush(from: "donut", in: ns)
+        }
     }
-    
+
     // MARK: - Interaction Helpers
     private func handleTap(at location: CGPoint, in size: CGSize) {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let distance = sqrt(pow(location.x - center.x, 2) + pow(location.y - center.y, 2))
         let radius = min(size.width, size.height) / 2
-        let innerRadius = radius * 0.65
-        
+        let innerRadius = radius * 0.72
+
         if distance < innerRadius {
             // Center Tap -> Navigate
             if let cat = lastSelectedCategory {
-                navigateToCategoryKey = cat.rawValue
+                navigateToCategory = cat
             }
         } else {
             // Ring Tap -> Toggle Selection
             let angle = angleFor(point: location, in: size)
             if let cat = category(forAngle: angle) {
-                if lastSelectedCategory == cat {
-                    lastSelectedCategory = nil // Deselect
-                } else {
-                    lastSelectedCategory = cat // Select
-                }
+                lastSelectedCategory = lastSelectedCategory == cat ? nil : cat
             }
         }
     }
-    
+
     private func handleDrag(at location: CGPoint, in size: CGSize) {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let distance = sqrt(pow(location.x - center.x, 2) + pow(location.y - center.y, 2))
         let radius = min(size.width, size.height) / 2
-        let innerRadius = radius * 0.65
-        
+        let innerRadius = radius * 0.72
+
         if distance >= innerRadius {
             let angle = angleFor(point: location, in: size)
             if let cat = category(forAngle: angle) {
@@ -451,29 +475,20 @@ struct CategoryBreakdownChart: View {
             }
         }
     }
-    
+
     private func angleFor(point: CGPoint, in size: CGSize) -> Double {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let dx = point.x - center.x
-        let dy = point.y - center.y
-        
-        // Atan2: 0 is Right (3 o'clock), 90 is Down.
-        // Swift Charts starts Top (12 o'clock) and goes Clockwise.
-        // Top (-90 deg) should be 0.
-        // Right (0 deg) should be 90.
-        var degrees = atan2(dy, dx) * 180 / .pi
-        degrees += 90 // Rotate so -90 becomes 0
-        
+        // Swift Charts starts at 12 o'clock and goes clockwise; atan2 starts at 3 o'clock.
+        var degrees = atan2(point.y - center.y, point.x - center.x) * 180 / .pi
+        degrees += 90
         if degrees < 0 { degrees += 360 }
         return degrees
     }
-    
+
     private func category(forAngle angle: Double) -> ExpenseCategory? {
-        // Angle is 0...360 starting from Top Clockwise
         var currentAngle: Double = 0
-        let total = chartData.reduce(0.0) { $0 + $1.amount }
+        let total = chartTotal
         if total == 0 { return nil }
-        
         for item in chartData {
             let sliceDegrees = (item.amount / total) * 360
             if angle >= currentAngle && angle < (currentAngle + sliceDegrees) {
@@ -485,10 +500,62 @@ struct CategoryBreakdownChart: View {
     }
 }
 
+/// Income donut grouped by income category, in category colours.
+struct IncomeBreakdownChart: View {
+    let transactions: [Transaction]
+    let total: Double
+    @EnvironmentObject var theme: ThemeManager
+
+    private var data: [(category: IncomeCategory, amount: Double)] {
+        Dictionary(grouping: transactions, by: { $0.incomeCategoryId ?? .other })
+            .map { ($0.key, $0.value.reduce(0.0) { $0 + $1.amount }) }
+            .sorted { $0.amount > $1.amount }
+    }
+
+    var body: some View {
+        BezelCard {
+            HStack(spacing: 16) {
+                Chart(data, id: \.category) { item in
+                    SectorMark(angle: .value("Amount", item.amount), innerRadius: .ratio(0.7), angularInset: 1.5)
+                        .cornerRadius(4)
+                        .foregroundStyle(item.category.color)
+                }
+                .frame(width: 108, height: 108)
+                .motion(Motion.spring, value: data.map(\.amount))
+                .accessibilityLabel("Income by category")
+
+                VStack(spacing: 6) {
+                    ForEach(data, id: \.category) { item in
+                        HStack(spacing: 8) {
+                            Circle().fill(item.category.color).frame(width: 10, height: 10)
+                            Text(item.category.displayName).font(.jakarta(13)).foregroundStyle(theme.ink)
+                            Spacer()
+                            Text(item.amount.baht)
+                                .font(.jakarta(13, .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(theme.ink)
+                                .rollingNumber(item.amount)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(theme.pillBg))
+                        .liftTransition()
+                    }
+                    if data.isEmpty {
+                        Text("No income this month").font(.jakarta(13)).foregroundStyle(theme.muted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// When you spend: daily bars for this month, or average by weekday.
 struct SpendingTimingCard: View {
     let transactions: [Transaction]
     let currentDate: Date
     @EnvironmentObject var theme: ThemeManager
+    @State private var byWeekday = false
 
     private var daily: [Int: Double] {
         dailySpend(from: transactions, referenceDate: currentDate)
@@ -498,168 +565,151 @@ struct SpendingTimingCard: View {
         weekdayAverages(from: transactions, referenceDate: currentDate)
     }
 
-    private var maxDailySpend: Double {
-        daily.values.max() ?? 1
-    }
-
-    private var maxWeekdayAvg: Double {
-        weekdayAvgs.values.max() ?? 1
-    }
-
     private var daysInMonth: Int {
         Calendar.current.range(of: .day, in: .month, for: currentDate)?.count ?? 30
     }
 
-    private var firstWeekday: Int {
-        let calendar = Calendar.current
-        guard let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: currentDate)) else { return 1 }
-        return calendar.component(.weekday, from: monthStart)
+    private let weekdayOrder: [(label: String, wd: Int, name: String)] = [
+        ("M", 2, "Mondays"), ("T", 3, "Tuesdays"), ("W", 4, "Wednesdays"),
+        ("T", 5, "Thursdays"), ("F", 6, "Fridays"), ("S", 7, "Saturdays"), ("S", 1, "Sundays")
+    ]
+
+    private var caption: String {
+        guard let peak = weekdayOrder.max(by: { (weekdayAvgs[$0.wd] ?? 0) < (weekdayAvgs[$1.wd] ?? 0) }),
+              let value = weekdayAvgs[peak.wd], value > 0 else { return "No spending yet this month" }
+        return "\(peak.name), \(value.baht) a day"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("When Do You Spend?")
-                .font(.headline)
-                .foregroundColor(theme.textPrimary)
-
-            HStack(alignment: .top, spacing: 16) {
-                // Left: Daily heatmap
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("This Month")
-                        .font(.caption2)
-                        .foregroundColor(theme.textSecondary)
-
-                    let columns = Array(repeating: GridItem(.flexible(), spacing: 3), count: 7)
-                    let dayLabels = ["S", "M", "T", "W", "T", "F", "S"]
-
-                    LazyVGrid(columns: columns, spacing: 3) {
-                        ForEach(0..<dayLabels.count, id: \.self) { i in
-                            Text(dayLabels[i])
-                                .font(.system(size: 8))
-                                .foregroundColor(theme.textSecondary)
-                                .frame(maxWidth: .infinity)
-                        }
-                        ForEach(0..<(firstWeekday - 1), id: \.self) { _ in
-                            Color.clear.frame(height: 14)
-                        }
-                        ForEach(1...daysInMonth, id: \.self) { day in
-                            let spend = daily[day] ?? 0
-                            let intensity = maxDailySpend > 0 ? spend / maxDailySpend : 0
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(theme.expense.opacity(0.08 + intensity * 0.92))
-                                .frame(height: 14)
-                        }
+        BezelCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("When you spend").font(.jakarta(14, .bold)).foregroundStyle(theme.ink)
+                    Spacer()
+                    HStack(spacing: 0) {
+                        modeButton("This month", selected: !byWeekday) { byWeekday = false }
+                        modeButton("Avg by day", selected: byWeekday) { byWeekday = true }
                     }
+                    .padding(3)
+                    .background(Capsule().fill(theme.pillBg))
                 }
-                .frame(maxWidth: .infinity)
 
-                // Right: Weekday average bars
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Avg by Day")
-                        .font(.caption2)
-                        .foregroundColor(theme.textSecondary)
-
-                    let weekdayOrder: [(label: String, wd: Int)] = [
-                        ("Mon", 2), ("Tue", 3), ("Wed", 4),
-                        ("Thu", 5), ("Fri", 6), ("Sat", 7), ("Sun", 1)
-                    ]
-                    ForEach(weekdayOrder, id: \.wd) { item in
-                        HStack(spacing: 4) {
-                            Text(item.label)
-                                .font(.system(size: 9))
-                                .foregroundColor(theme.textSecondary)
-                                .frame(width: 22, alignment: .leading)
-                            GeometryReader { geo in
+                ZStack(alignment: .bottom) {
+                    if byWeekday {
+                        HStack(alignment: .bottom, spacing: 8) {
+                            let maxAvg = max(weekdayAvgs.values.max() ?? 1, 1)
+                            ForEach(weekdayOrder, id: \.wd) { item in
                                 let avg = weekdayAvgs[item.wd] ?? 0
-                                let ratio = maxWeekdayAvg > 0 ? avg / maxWeekdayAvg : 0
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(theme.expense.opacity(0.3 + ratio * 0.7))
-                                    .frame(width: geo.size.width * ratio, height: 10)
+                                VStack(spacing: 6) {
+                                    Capsule()
+                                        .fill(avg == maxAvg ? theme.accent : theme.bar)
+                                        .frame(height: max(6, 70 * avg / maxAvg))
+                                    Text(item.label).font(.jakarta(11)).foregroundStyle(theme.muted)
+                                }
                             }
-                            .frame(height: 10)
                         }
+                        .transition(.opacity)
+                    } else {
+                        let maxDay = max(daily.values.max() ?? 1, 1)
+                        HStack(alignment: .bottom, spacing: 3) {
+                            ForEach(1...daysInMonth, id: \.self) { day in
+                                let spend = daily[day] ?? 0
+                                Capsule()
+                                    .fill(spend >= maxDay * 0.8 && spend > 0 ? theme.accent : theme.bar)
+                                    .frame(height: max(4, 70 * spend / maxDay))
+                            }
+                        }
+                        .padding(.bottom, 20)
+                        .transition(.opacity)
                     }
                 }
-                .frame(maxWidth: .infinity)
+                .frame(height: 92, alignment: .bottom)
+
+                Text(caption).font(.jakarta(12)).foregroundStyle(theme.muted)
             }
         }
-        .padding()
-        .background(theme.cardBackground)
-        .cornerRadius(16)
-        .padding(.horizontal)
+        .motion(Motion.spring, value: daily)
+    }
+
+    private func modeButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button { withMotion(Motion.snappy, action) } label: {
+            Text(title)
+                .font(.jakarta(12, .semibold))
+                .padding(.horizontal, 12)
+                .frame(minHeight: 30)
+                .foregroundStyle(selected ? theme.bg : theme.muted)
+                .background { if selected { Capsule().fill(theme.ink) } }
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-// 8. Top Transactions List
+/// Biggest spends this month; each row opens the transaction.
 struct TopTransactionsList: View {
     let transactions: [Transaction]
     @EnvironmentObject var theme: ThemeManager
+    @Namespace private var ns
 
     private var top5: [Transaction] {
-        Array(transactions
-            .sorted { $0.amount > $1.amount }
-            .prefix(5))
+        Array(transactions.sorted { $0.amount > $1.amount }.prefix(5))
     }
 
     var body: some View {
         if transactions.count >= 3 {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Biggest Spends This Month")
-                    .font(.headline)
-                    .foregroundColor(theme.textPrimary)
-
-                ForEach(top5) { tx in
-                    NavigationLink(destination: TransactionListView(customTransactions: [tx])) {
-                        HStack(spacing: 12) {
-                            let cat = tx.categoryId ?? .others
-                            Image(systemName: cat.icon)
-                                .foregroundColor(cat.color)
-                                .font(.subheadline)
-                                .frame(width: 36, height: 36)
-                                .background(cat.color.opacity(0.12))
-                                .cornerRadius(10)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(tx.description.isEmpty ? cat.displayName : tx.description)
-                                    .font(.subheadline)
-                                    .fontWeight(.medium)
-                                    .foregroundColor(theme.textPrimary)
-                                    .lineLimit(1)
-
-                                let dateStr = tx.date.formatted(.dateTime.month(.abbreviated).day())
-                                Text("\(cat.displayName) · \(dateStr)")
-                                    .font(.caption)
-                                    .foregroundColor(theme.textSecondary)
+            BezelShell(title: "Biggest spends") {
+                VStack(spacing: 0) {
+                    ForEach(top5) { tx in
+                        let cat = tx.categoryId ?? .others
+                        NavigationLink {
+                            TransactionListView(customTransactions: [tx])
+                                .zoomPush(from: tx.id, in: ns)
+                        } label: {
+                            HStack(spacing: 12) {
+                                CategoryIcon(systemImage: cat.icon, hex: cat.hex, size: 36)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(tx.description.isEmpty ? cat.displayName : tx.description)
+                                        .font(.jakarta(14, .semibold))
+                                        .foregroundStyle(theme.ink)
+                                        .lineLimit(1)
+                                    Text("\(cat.displayName), \(tx.date.formatted(.dateTime.day().month(.abbreviated)))")
+                                        .font(.jakarta(12))
+                                        .foregroundStyle(theme.muted)
+                                }
+                                Spacer()
+                                Text(tx.amount.baht)
+                                    .font(.jakarta(14, .bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.ink)
                             }
-
-                            Spacer()
-
-                            Text(tx.amount.formattedCurrency)
-                                .font(.subheadline)
-                                .fontWeight(.semibold)
-                                .foregroundColor(theme.expense)
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(PressableStyle())
+                        .matchedTransitionSource(id: tx.id, in: ns)
+                        .overlay(alignment: .bottom) {
+                            if tx.id != top5.last?.id { Rectangle().fill(theme.line).frame(height: 1) }
+                        }
+                        .liftTransition()
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 14)
+                .bezelCore()
             }
-            .padding()
-            .background(theme.cardBackground)
-            .cornerRadius(16)
-            .padding(.horizontal)
         }
     }
 }
 
-// 9. Category Performance (New)
+/// This month against the average of the previous 3, per category.
 struct CategoryPerformanceList: View {
     let currentTransactions: [Transaction]
     let previous3Months: [Date]
     let ownTransactions: [Transaction] // Full history to look back
     @EnvironmentObject var theme: ThemeManager
-    
+    @Namespace private var ns
+
     struct CategoryPerf: Identifiable {
-        let id = UUID()
+        var id: ExpenseCategory { category }
         let category: ExpenseCategory
         let currentAmount: Double
         let avgPast: Double
@@ -711,68 +761,56 @@ struct CategoryPerformanceList: View {
         }
         return result.sorted { $0.currentAmount > $1.currentAmount }
     }
-    
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Category Performance")
-                .font(.headline)
-                .foregroundColor(theme.textPrimary)
-            
-            ForEach(rows) { row in
-                NavigationLink(destination: CategoryDetailView(
-                    category: row.category,
-                    transactions: currentTransactions.filter { $0.categoryId == row.category }
-                )) {
-                    HStack {
-                        // Icon
-                  Image(systemName: row.category.icon)
-                                .foregroundColor(row.category.color).font(.caption)
-                            .frame(width: 40, height: 40)
-                        
-                        VStack(alignment: .leading) {
-                            Text(row.category.displayName)
-                                .font(.body)
-                                .fontWeight(.medium)
-                                .foregroundColor(theme.textPrimary)
-                            
-                            HStack(spacing: 4) {
-                                if row.avgPast > 0 {
-                                    Image(systemName: row.isLower ? "arrow.down" : "arrow.up")
-                                        .font(.caption2)
-                                    Text("\(row.isLower ? "Lower" : "Higher") than avg by \(Int(abs(row.delta)).formattedWithSeparator)")
-                                        .font(.caption2)
-                                } else {
-                                    Text("New spending")
-                                        .font(.caption2)
+        let rows = rows
+        if !rows.isEmpty {
+            BezelShell(title: "Compared with your average") {
+                VStack(spacing: 0) {
+                    ForEach(rows) { row in
+                        NavigationLink {
+                            CategoryDetailView(
+                                category: row.category,
+                                transactions: currentTransactions.filter { $0.categoryId == row.category }
+                            )
+                            .zoomPush(from: row.category, in: ns)
+                        } label: {
+                            HStack(spacing: 10) {
+                                CategoryIcon(systemImage: row.category.icon, hex: row.category.hex, size: 36)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(row.category.displayName)
+                                        .font(.jakarta(14, .semibold))
+                                        .foregroundStyle(theme.ink)
+                                    Text(row.avgPast > 0
+                                         ? "\(abs(row.delta).baht) \(row.isLower ? "below" : "above") average"
+                                         : "New spending")
+                                        .font(.jakarta(12))
+                                        .foregroundStyle(row.isLower ? theme.okFg : theme.warnFg)
                                 }
+                                Spacer(minLength: 4)
+                                SparklineView(values: row.monthlyTrend, color: row.isLower ? theme.okFg : theme.warnFg)
+                                    .frame(width: 56, height: 22)
+                                Text(row.currentAmount.baht)
+                                    .font(.jakarta(14, .bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.ink)
+                                    .rollingNumber(row.currentAmount)
                             }
-                            .foregroundColor(row.isLower ? theme.income : theme.accent)
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
                         }
-
-                        let trendColor: Color = (row.monthlyTrend.last ?? 0) <= (row.monthlyTrend.first ?? 0)
-                            ? theme.income : theme.expense
-                        SparklineView(values: row.monthlyTrend, color: trendColor)
-                            .frame(width: 50, height: 20)
-
-                        Spacer()
-
-                        Text(row.currentAmount.formattedCurrency)
-                            .font(.body)
-                            .fontWeight(.semibold)
-                            .foregroundColor(theme.textPrimary)
-
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundColor(theme.textSecondary)
+                        .buttonStyle(PressableStyle())
+                        .matchedTransitionSource(id: row.category, in: ns)
+                        .overlay(alignment: .bottom) {
+                            if row.id != rows.last?.id { Rectangle().fill(theme.line).frame(height: 1) }
+                        }
+                        .liftTransition()
                     }
                 }
-                .buttonStyle(.plain)
-                Divider()
+                .padding(.horizontal, 14)
+                .bezelCore()
             }
         }
-        .padding()
-        .background(theme.background)
-        .padding(.horizontal)
     }
 }
 
@@ -792,7 +830,7 @@ private struct SparklineView: View {
                     y: .value("Amount", value)
                 )
                 .foregroundStyle(color)
-                .lineStyle(StrokeStyle(lineWidth: 1.5))
+                .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
 
                 if index == values.count - 1 {
                     PointMark(
@@ -809,6 +847,7 @@ private struct SparklineView: View {
                 let padding = range > 0 ? range * 0.1 : max(maxVal * 0.1, 1.0)
                 return max(0, minVal - padding)...(maxVal + padding)
             }())
+            .accessibilityHidden(true)
         }
     }
 }
@@ -824,6 +863,7 @@ struct CategoryDetailView: View {
     }
 }
 
+/// Yearly bills, each spread over 12 months.
 struct AnnualExpensesSection: View {
     let transactions: [Transaction]
     let year: Int
@@ -833,96 +873,64 @@ struct AnnualExpensesSection: View {
     private var monthlyAverage: Double { total / 12.0 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Header
-            HStack {
-                Text("Annual Expenses")
-                    .font(.headline)
-                    .foregroundColor(theme.textPrimary)
-                Spacer()
-                Text(String(year))
-                    .font(.caption)
-                    .foregroundColor(theme.textSecondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(theme.cardBackground)
-                    .cornerRadius(8)
-            }
-
-            // Summary
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("ยอดรวมทั้งปี")
-                        .font(.caption)
-                        .foregroundColor(theme.textSecondary)
-                    Text(total.formattedCurrency)
-                        .font(.title3)
-                        .fontWeight(.bold)
-                        .foregroundColor(theme.expense)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("เฉลี่ยต่อเดือน")
-                        .font(.caption)
-                        .foregroundColor(theme.textSecondary)
-                    Text(monthlyAverage.formattedCurrency)
-                        .font(.title3)
-                        .fontWeight(.bold)
-                        .foregroundColor(theme.accent)
-                }
-            }
-            .padding()
-            .background(theme.cardBackground)
-            .cornerRadius(12)
-
-            // List
-            let sorted = transactions.sorted { $0.date < $1.date }
-            ForEach(Array(sorted.enumerated()), id: \.element.id) { index, tx in
-                let cat = tx.categoryId ?? .others
-                HStack(spacing: 12) {
-                    Image(systemName: cat.icon)
-                        .foregroundColor(cat.color)
-                        .font(.subheadline)
-                        .frame(width: 38, height: 38)
-                        .background(cat.color.opacity(0.12))
-                        .cornerRadius(10)
-
+        BezelShell(title: "Yearly bills, spread out") {
+            VStack(spacing: 5) {
+                HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(tx.description.isEmpty ? cat.displayName : tx.description)
-                            .font(.subheadline)
-                            .fontWeight(.medium)
-                            .foregroundColor(theme.textPrimary)
-                            .lineLimit(1)
-                        Text("\(cat.displayName) · \(tx.date.formatted(.dateTime.month(.abbreviated)))")
-                            .font(.caption)
-                            .foregroundColor(theme.textSecondary)
+                        Text("ยอดรวมทั้งปี \(String(year))").font(.jakarta(12)).foregroundStyle(theme.onAccent.opacity(0.8))
+                        Text(total.baht)
+                            .font(.jakarta(22, .heavy))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.onAccent)
+                            .rollingNumber(total)
                     }
-
                     Spacer()
-
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text(tx.amount.formattedCurrency)
-                            .font(.subheadline)
-                            .fontWeight(.semibold)
-                            .foregroundColor(theme.expense)
-                        Text("≈ \((tx.amount / 12).formattedCurrency)/เดือน")
-                            .font(.caption)
-                            .foregroundColor(theme.accent)
+                        Text("เฉลี่ยต่อเดือน").font(.jakarta(12)).foregroundStyle(theme.onAccent.opacity(0.8))
+                        Text(monthlyAverage.baht)
+                            .font(.jakarta(17, .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.onAccent)
                     }
                 }
+                .padding(16)
+                .bezelCore(fill: theme.accent)
 
-                if index < sorted.count - 1 {
-                    Divider()
+                let sorted = transactions.sorted { $0.date < $1.date }
+                VStack(spacing: 0) {
+                    ForEach(sorted) { tx in
+                        let cat = tx.categoryId ?? .others
+                        HStack(spacing: 12) {
+                            CategoryIcon(systemImage: cat.icon, hex: cat.hex, size: 36)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(tx.description.isEmpty ? cat.displayName : tx.description)
+                                    .font(.jakarta(14, .semibold))
+                                    .foregroundStyle(theme.ink)
+                                    .lineLimit(1)
+                                Text("\(cat.displayName), \(tx.date.formatted(.dateTime.month(.wide))), \(tx.amount.baht)")
+                                    .font(.jakarta(12))
+                                    .foregroundStyle(theme.muted)
+                            }
+                            Spacer()
+                            Text("\((tx.amount / 12).baht)/เดือน")
+                                .font(.jakarta(13, .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(theme.accentText)
+                        }
+                        .padding(.vertical, 10)
+                        .overlay(alignment: .bottom) {
+                            if tx.id != sorted.last?.id { Rectangle().fill(theme.line).frame(height: 1) }
+                        }
+                    }
                 }
+                .padding(.horizontal, 14)
+                .bezelCore()
             }
         }
-        .padding()
-        .background(theme.cardBackground)
-        .cornerRadius(16)
-        .padding(.horizontal)
     }
 }
 
+/// Spending over the last 6 months as capsule bars; the shown month in accent.
 struct ExpenseTrendChart: View {
     let transactions: [Transaction]
     let currentDate: Date
@@ -941,10 +949,6 @@ struct ExpenseTrendChart: View {
         return last6MonthsData.isEmpty ? 0 : sum / Double(last6MonthsData.count)
     }
 
-    private var sixMonthLow: Double {
-        last6MonthsData.map(\.total).min() ?? 0
-    }
-
     private var currentTotal: Double {
         monthlyData.last?.total ?? 0
     }
@@ -955,64 +959,44 @@ struct ExpenseTrendChart: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Spending Over Time")
-                .font(.headline)
-                .foregroundColor(theme.textPrimary)
+        BezelCard(padding: 18) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top) {
+                    Text("Spending over time").font(.jakarta(15, .bold)).foregroundStyle(theme.ink)
+                    Spacer()
+                    if sixMonthAvg > 0 {
+                        let isHigher = vsAvgPct >= 0
+                        Eyebrow("\(Int(abs(vsAvgPct)))% \(isHigher ? "above" : "below") avg", tone: isHigher ? .warn : .ok)
+                    }
+                }
 
-            Chart(monthlyData, id: \.month) { item in
-                AreaMark(
-                    x: .value("Month", item.month, unit: .month),
-                    y: .value("Expense", item.total)
-                )
-                .foregroundStyle(theme.expense.opacity(0.15))
-
-                LineMark(
-                    x: .value("Month", item.month, unit: .month),
-                    y: .value("Expense", item.total)
-                )
-                .foregroundStyle(theme.expense)
-                .lineStyle(StrokeStyle(lineWidth: 2))
-
-                if item.month == monthlyData.last?.month {
-                    PointMark(
+                Chart(last6MonthsData, id: \.month) { item in
+                    BarMark(
                         x: .value("Month", item.month, unit: .month),
-                        y: .value("Expense", item.total)
+                        y: .value("Expense", item.total),
+                        width: .ratio(0.62)
                     )
-                    .foregroundStyle(theme.expense)
-                    .symbolSize(40)
+                    .clipShape(Capsule())
+                    .foregroundStyle(item.month == last6MonthsData.last?.month ? theme.accent : theme.bar)
+                    .annotation(position: .top, spacing: 4) {
+                        Text(item.total >= 1000 ? String(format: "%.1fk", item.total / 1000) : item.total.formattedCurrency)
+                            .font(.jakarta(10))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.muted)
+                    }
                 }
-            }
-            .chartXAxis {
-                AxisMarks(values: .stride(by: .month)) {
-                    AxisValueLabel(format: .dateTime.month(.abbreviated))
-                        .foregroundStyle(theme.textSecondary)
+                .chartXAxis {
+                    AxisMarks(values: .stride(by: .month)) {
+                        AxisValueLabel(format: .dateTime.month(.abbreviated))
+                            .font(.jakarta(11))
+                            .foregroundStyle(theme.muted)
+                    }
                 }
-            }
-            .chartYAxis {
-                AxisMarks(position: .leading) {
-                    AxisValueLabel()
-                        .foregroundStyle(theme.textSecondary)
-                }
-            }
-            .frame(height: 160)
-
-            HStack {
-                Text("6-mo low: \(sixMonthLow.formattedCurrency)")
-                    .font(.caption)
-                    .foregroundColor(theme.textSecondary)
-                Spacer()
-                let isHigher = vsAvgPct >= 0
-                Text("\(isHigher ? "↑" : "↓") \(Int(abs(vsAvgPct)))% vs avg")
-                    .font(.caption)
-                    .fontWeight(.medium)
-                    .foregroundColor(isHigher ? theme.expense : theme.income)
+                .chartYAxis(.hidden)
+                .frame(height: 140)
+                .motion(Motion.spring, value: last6MonthsData.map(\.total))
             }
         }
-        .padding()
-        .background(theme.cardBackground)
-        .cornerRadius(16)
-        .padding(.horizontal)
     }
 }
 
@@ -1030,6 +1014,7 @@ struct AnalyticsView_Previews: PreviewProvider {
         AnalyticsView()
             .environmentObject(TransactionStore())
             .environmentObject(ThemeManager())
+            .environmentObject(FeedbackCenter())
     }
 }
 

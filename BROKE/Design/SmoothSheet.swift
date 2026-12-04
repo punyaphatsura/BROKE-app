@@ -24,7 +24,26 @@ private struct SmoothSheetStyle: ViewModifier {
     }
 }
 
+private struct ZoomPush: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let source: AnyHashable
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            content
+        } else {
+            content.navigationTransition(.zoom(sourceID: source, in: namespace))
+        }
+    }
+}
+
 extension View {
+    /// Navigation destination that zooms out of the tapped row (`.matchedTransitionSource(id:in:)`).
+    func zoomPush(from source: some Hashable, in ns: Namespace.ID) -> some View {
+        modifier(ZoomPush(source: AnyHashable(source), namespace: ns))
+    }
+
     /// Sheet that zooms from the view marked `.matchedTransitionSource(id: source, in: ns)`.
     func smoothSheet<Content: View>(
         isPresented: Binding<Bool>,
