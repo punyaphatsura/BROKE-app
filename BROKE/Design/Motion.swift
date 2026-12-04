@@ -15,6 +15,11 @@ enum Motion {
     /// Reduce Motion substitute: still a change over time, never a cut.
     static let fade = Animation.easeInOut(duration: 0.2)
 
+    /// One half of a continuous idle loop (bob, flap, twinkle) with a full cycle of `period` seconds.
+    static func loop(period: Double) -> Animation {
+        .easeInOut(duration: period / 2)
+    }
+
     static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation {
         reduceMotion ? fade : animation
     }
