@@ -292,7 +292,7 @@ struct AddTransactionView: View {
                     .accessibilityLabel(tile.name)
                     .accessibilityAddTraits(tile.selected ? .isSelected : [])
                     .liftTransition()
-                    .animation(Motion.spring.delay(Double(index) * 0.02), value: isCategoryExpanded)
+                    .motion(Motion.spring.delay(Double(index) * 0.02), value: isCategoryExpanded)
                 }
                 if type == .expense {
                     Button {

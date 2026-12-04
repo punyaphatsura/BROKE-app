@@ -65,23 +65,6 @@ class ThemeManager: ObservableObject {
     var danger: Color     { resolve(\.danger) }
     var chartOther: Color { resolve(\.chartOther) }
 
-    // MARK: - Legacy tokens (removed in the cleanup task)
-
-    @available(*, deprecated, renamed: "bg")
-    var background: Color     { bg }
-    @available(*, deprecated, renamed: "core")
-    var cardBackground: Color { core }
-    @available(*, deprecated, renamed: "accent")
-    var primary: Color        { accent }
-    @available(*, deprecated, renamed: "ink")
-    var textPrimary: Color    { ink }
-    @available(*, deprecated, renamed: "muted")
-    var textSecondary: Color  { muted }
-    @available(*, deprecated, renamed: "ink")
-    var expense: Color        { ink }
-    @available(*, deprecated, renamed: "line")
-    var separator: Color      { line }
-
     // MARK: - Private
 
     private func resolve(_ key: KeyPath<Palette, String>) -> Color {
