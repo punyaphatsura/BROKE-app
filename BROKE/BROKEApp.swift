@@ -38,13 +38,17 @@ struct BROKEApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Group {
+            ZStack {
                 if hasCompletedOnboarding || transactionStore.hadDataAtLaunch {
                     ContentView()
+                        .reducibleTransition(.opacity.combined(with: .scale(scale: 0.98)))
                 } else {
                     WelcomeView { hasCompletedOnboarding = true }
+                        .transition(.opacity)
                 }
             }
+            .motion(Motion.gentle, value: hasCompletedOnboarding || transactionStore.hadDataAtLaunch)
+            .preferredColorScheme(themeManager.preferredColorScheme)
             .environmentObject(transactionStore)
             .environmentObject(photoService)
             .environmentObject(themeManager)

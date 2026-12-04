@@ -20,13 +20,13 @@ struct ContentView: View {
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
         .ignoresSafeArea(.container, edges: .bottom)  // top safe area respected; bottom ignored for full-bleed
-        .preferredColorScheme(theme.preferredColorScheme)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            BottomTabBar(selectedTab: $selectedTab)
+            GlassTabBar(selectedTab: $selectedTab)
                 .padding(.bottom, 8)
         }
-        .background(theme.background.ignoresSafeArea())
-        .tint(theme.primary)
+        .background(theme.bg.ignoresSafeArea())
+        .tint(theme.accent)
+        .toastHost()
     }
 }
 
@@ -35,4 +35,5 @@ struct ContentView: View {
         .environmentObject(TransactionStore())
         .environmentObject(PhotoService())
         .environmentObject(ThemeManager())
+        .environmentObject(FeedbackCenter())
 }

@@ -66,6 +66,11 @@ private struct MotionAnimation<V: Equatable>: ViewModifier {
 }
 
 extension View {
+    /// Any transition, degraded to a cross-fade under Reduce Motion.
+    func reducibleTransition(_ transition: AnyTransition) -> some View {
+        modifier(ReducibleTransition(transition: transition))
+    }
+
     func liftTransition() -> some View {
         modifier(ReducibleTransition(transition: .lift))
     }
