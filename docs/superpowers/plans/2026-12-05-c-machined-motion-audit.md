@@ -54,7 +54,7 @@ bare .easeInOut/.spring/.linear outside Motion  -> none
 | M26 | Category detail filter | ✓ | – | yes |
 | M27 | Theme / appearance change | ✓ | ✓ Normal, Penguin, Dragon | yes |
 | M28 | Import/export/photo access | ✓ | – | yes |
-| M29 | Mascot mood, tap hop | ✓ | ✓ tap reaction line | yes |
+| M29 | Mascot mood, tap hop | ✓ (hop wired after review fix) | ✓ tap reaction line | yes |
 | M30 | Speech line push | ✓ | ✓ | yes |
 | M31 | Toast | ✓ | – | yes |
 | M32 | Button press scale | ✓ | – | yes |
@@ -62,4 +62,6 @@ bare .easeInOut/.spring/.linear outside Motion  -> none
 ## Found and fixed during the walk
 
 - **The mascot swallowed taps.** `MascotView`'s tap gesture took taps meant for the button around it, so the Penguin and Dragon theme cards did nothing and the Home mascot never reacted. It is fixed with `.allowsHitTesting(onTap != nil)`.
+- **The mascot hop never ran.** The final review found it was dead code, because Home wrapped the mascot in a Button instead of passing `onTap`. Fixed.
+- **Saving inserted the row too early.** It was inserted in the same update as the dismissal. Fixed: `afterSheetDismiss` waits 150 ms (test `runsAfterTheDismissUpdateNotImmediately`).
 - **The category stagger ignored Reduce Motion.** It used `.animation(...)` and now uses `.motion(...)`.

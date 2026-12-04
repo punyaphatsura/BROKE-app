@@ -980,7 +980,7 @@ struct AddTransactionView: View {
         let store = transactionStore
         let feedback = feedback
         let character = theme.character
-        Task { @MainActor in
+        afterSheetDismiss {
             withMotion {
                 if isEdit { store.updateTransaction(transaction) } else { store.addTransaction(transaction) }
             }

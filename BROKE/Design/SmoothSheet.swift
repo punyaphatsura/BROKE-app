@@ -24,6 +24,16 @@ private struct SmoothSheetStyle: ViewModifier {
     }
 }
 
+/// Runs `body` once the sheet's dismissal has been applied and its zoom-back is under way,
+/// so a change made in the sheet animates in behind it instead of landing in the same update.
+@MainActor
+func afterSheetDismiss(delay: Duration = .milliseconds(150), _ body: @escaping @MainActor () -> Void) {
+    Task { @MainActor in
+        try? await Task.sleep(for: delay)
+        body()
+    }
+}
+
 private struct ZoomPush: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let source: AnyHashable

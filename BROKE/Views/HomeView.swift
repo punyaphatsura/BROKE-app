@@ -202,23 +202,29 @@ struct HomeView: View {
 
     private var characterHeader: some View {
         HStack(spacing: 12) {
-            Button {
-                feedback.react(.tap(todayNet: todayNet), character: theme.character)
-            } label: {
+            if theme.hasMascot {
+                // The mascot handles its own tap so it can hop before reacting.
                 ZStack {
                     Circle().fill(theme.core).overlay(Circle().strokeBorder(theme.ring, lineWidth: 1))
-                    if theme.hasMascot {
-                        MascotView(size: 38, mood: feedback.mood)
-                    } else {
-                        Text(String(userName.first ?? "B").uppercased())
-                            .font(.jakarta(17, .bold))
-                            .foregroundStyle(theme.ink)
+                    MascotView(size: 38, mood: feedback.mood) {
+                        feedback.react(.tap(todayNet: todayNet), character: theme.character)
                     }
+                    .accessibilityLabel("Tap the mascot")
                 }
                 .frame(width: 46, height: 46)
+            } else {
+                Button {
+                    feedback.react(.tap(todayNet: todayNet), character: theme.character)
+                } label: {
+                    Text(String(userName.first ?? "B").uppercased())
+                        .font(.jakarta(17, .bold))
+                        .foregroundStyle(theme.ink)
+                        .frame(width: 46, height: 46)
+                        .background(Circle().fill(theme.core).overlay(Circle().strokeBorder(theme.ring, lineWidth: 1)))
+                }
+                .buttonStyle(PressableStyle())
+                .accessibilityLabel("Today so far")
             }
-            .buttonStyle(PressableStyle())
-            .accessibilityLabel(theme.hasMascot ? "Tap the mascot" : "Today so far")
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(userName.isEmpty ? "Hi there" : userName)
