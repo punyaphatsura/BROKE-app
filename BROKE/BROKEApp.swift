@@ -15,6 +15,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     // shortcut: debug provider on all devices because App Attest needs a paid Apple Developer account.
     // Each device logs "Firebase App Check debug token: '...'" on first launch; register it in Firebase console > App Check.
     // Upgrade to AppAttestProvider if this app is ever distributed.
+    FontRegistrar.registerAll()
     AppCheck.setAppCheckProviderFactory(AppCheckDebugProviderFactory())
     FirebaseApp.configure()
     return true

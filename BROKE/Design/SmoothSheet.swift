@@ -1,0 +1,55 @@
+// BROKE/Design/SmoothSheet.swift
+// Every sheet in the app goes through here: it zooms out of the view that opened it.
+import SwiftUI
+
+private struct SmoothSheetStyle: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject var theme: ThemeManager
+    let source: AnyHashable
+    let namespace: Namespace.ID
+    let detents: Set<PresentationDetent>
+
+    func body(content: Content) -> some View {
+        Group {
+            if reduceMotion {
+                content
+            } else {
+                content.navigationTransition(.zoom(sourceID: source, in: namespace))
+            }
+        }
+        .presentationBackground(theme.bg)
+        .presentationCornerRadius(40)
+        .presentationDragIndicator(.visible)
+        .presentationDetents(detents)
+    }
+}
+
+extension View {
+    /// Sheet that zooms from the view marked `.matchedTransitionSource(id: source, in: ns)`.
+    func smoothSheet<Content: View>(
+        isPresented: Binding<Bool>,
+        source: some Hashable,
+        in ns: Namespace.ID,
+        detents: Set<PresentationDetent> = [.large],
+        onDismiss: (() -> Void)? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        let source = AnyHashable(source)
+        return sheet(isPresented: isPresented, onDismiss: onDismiss) {
+            content().modifier(SmoothSheetStyle(source: source, namespace: ns, detents: detents))
+        }
+    }
+
+    func smoothSheet<Item: Identifiable, Content: View>(
+        item: Binding<Item?>,
+        source: @escaping (Item) -> AnyHashable,
+        in ns: Namespace.ID,
+        detents: Set<PresentationDetent> = [.large],
+        onDismiss: (() -> Void)? = nil,
+        @ViewBuilder content: @escaping (Item) -> Content
+    ) -> some View {
+        sheet(item: item, onDismiss: onDismiss) { value in
+            content(value).modifier(SmoothSheetStyle(source: source(value), namespace: ns, detents: detents))
+        }
+    }
+}
