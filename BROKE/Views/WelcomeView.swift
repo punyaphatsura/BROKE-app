@@ -18,46 +18,101 @@ struct WelcomeView: View {
     private let importService = CSVImportService()
 
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
+        VStack(spacing: 0) {
+            Spacer(minLength: 40)
 
-            MascotView(size: 120)
-
-            Text("Welcome to BROKE")
-                .font(.largeTitle)
-                .bold()
-                .foregroundColor(theme.textPrimary)
-
-            Text("Restore a CSV export from your previous phone, or start with an empty ledger.")
-                .multilineTextAlignment(.center)
-                .foregroundColor(theme.textSecondary)
-                .padding(.horizontal)
-
-            Spacer()
-
-            if isImporting {
-                ProgressView("Importing...")
-            } else if let result = importResult {
-                Text("Imported \(result.added) transactions")
-                    .foregroundColor(theme.income)
-                primaryButton("Continue") { onFinished() }
-            } else {
-                primaryButton("Import from CSV") { isPickingFile = true }
-                Button("Start Fresh") { onFinished() }
-                    .foregroundColor(theme.primary)
+            ZStack {
+                Circle().fill(theme.core)
+                if theme.hasMascot {
+                    MascotView(size: 124, mood: importResult == nil ? .happy : .celebrate)
+                } else if importResult != nil {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 52, weight: .semibold))
+                        .foregroundStyle(theme.okFg)
+                        .transition(.scale(scale: 0.8).combined(with: .opacity))
+                } else {
+                    Text("฿")
+                        .font(.jakarta(64, .heavy))
+                        .foregroundStyle(theme.accentText)
+                        .transition(.opacity)
+                }
             }
+            .frame(width: 156, height: 156)
+            .padding(6)
+            .background(Circle().fill(theme.shell))
+            .overlay(Circle().strokeBorder(theme.ring, lineWidth: 1))
+
+            Group {
+                if let result = importResult {
+                    Eyebrow("Import done", tone: .ok).padding(.top, 32)
+                    Text("Imported \(result.added.formattedWithSeparator) transactions")
+                        .font(.jakarta(32, .heavy))
+                        .tracking(-1.2)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(theme.ink)
+                        .padding(.top, 12)
+                } else {
+                    Eyebrow("Expense tracker").padding(.top, 32)
+                    Text("Welcome to BROKE")
+                        .font(.jakarta(32, .heavy))
+                        .tracking(-1.2)
+                        .foregroundStyle(theme.ink)
+                        .padding(.top, 12)
+                    Text("Restore a CSV export from your previous phone, or start with an empty ledger.")
+                        .font(.jakarta(16))
+                        .lineSpacing(4)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(theme.muted)
+                        .padding(.top, 12)
+                        .padding(.horizontal, 8)
+                    Text("Works with BROKE and Meow Jod exports.")
+                        .font(.jakarta(13))
+                        .foregroundStyle(theme.muted)
+                        .padding(.top, 8)
+                }
+            }
+            .transition(.opacity)
 
             if let error = errorMessage {
-                Text(error)
-                    .font(.caption)
-                    .foregroundColor(theme.expense)
-                    .multilineTextAlignment(.center)
+                BezelCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Eyebrow("Couldn't read the file", tone: .warn)
+                        Text(error).font(.jakarta(14)).foregroundStyle(theme.ink)
+                    }
+                }
+                .padding(.top, 24)
+                .liftTransition()
+            }
+
+            Spacer()
+
+            VStack(spacing: 8) {
+                if importResult != nil {
+                    IslandButton("Continue", systemImage: "arrow.up.right") { onFinished() }
+                } else {
+                    IslandButton(isImporting ? "Importing…" : "Import from CSV", systemImage: "square.and.arrow.down", isBusy: isImporting) {
+                        isPickingFile = true
+                    }
+                    if !isImporting {
+                        Button { onFinished() } label: {
+                            Text("Start fresh")
+                                .font(.jakarta(15, .semibold))
+                                .foregroundStyle(theme.ink)
+                                .frame(maxWidth: .infinity, minHeight: 54)
+                                .background(Capsule().fill(theme.pillBg))
+                        }
+                        .buttonStyle(PressableStyle())
+                        .transition(.opacity)
+                    }
+                }
             }
         }
-        .padding()
-        .padding(.bottom, 24)
-        .background(theme.background.ignoresSafeArea())
-        .preferredColorScheme(theme.preferredColorScheme)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 32)
+        .background(theme.bg.ignoresSafeArea())
+        .motion(Motion.spring, value: isImporting)
+        .motion(Motion.spring, value: importResult?.added)
+        .motion(Motion.spring, value: errorMessage)
         .fileImporter(
             isPresented: $isPickingFile,
             allowedContentTypes: [.commaSeparatedText, .plainText],
@@ -72,17 +127,6 @@ struct WelcomeView: View {
         }
     }
 
-    private func primaryButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .frame(maxWidth: .infinity)
-                .padding()
-                .background(theme.primary)
-                .foregroundColor(.white)
-                .cornerRadius(8)
-        }
-    }
-
     private func importFile(at url: URL) {
         errorMessage = nil
         isImporting = true
@@ -91,7 +135,7 @@ struct WelcomeView: View {
                 let content = try CSVImportService.readFile(at: url)
                 importResult = try await importService.importCSV(content: content, into: transactionStore)
             } catch {
-                errorMessage = "Import Failed: \(error.localizedDescription)"
+                errorMessage = error.localizedDescription
             }
             isImporting = false
         }

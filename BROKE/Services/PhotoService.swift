@@ -14,7 +14,8 @@ class PhotoService: ObservableObject {
     @Published var isLoadingComplete = false
 
     private let imageManager = PHCachingImageManager()
-    private let albumNames = ["SCB Easy", "MAKE by KBank", "K PLUS", "Krungthai NEXT", "UOB TMRW", "Bualuang mBanking"]
+    /// Bank-app photo albums scanned for slips.
+    static let albumNames = ["SCB Easy", "MAKE by KBank", "K PLUS", "Krungthai NEXT", "UOB TMRW", "Bualuang mBanking"]
 
     private let firstLaunchDateKey = "firstLaunchDate"
 
@@ -46,7 +47,7 @@ class PhotoService: ObservableObject {
         let components = calendar.dateComponents([.year, .month], from: launchDate)
         guard let cutoffDate = calendar.date(from: components) else { return }
 
-        for albumName in albumNames {
+        for albumName in Self.albumNames {
             // 1. Fetch the Album Collection
             let collectionOptions = PHFetchOptions()
             collectionOptions.predicate = NSPredicate(format: "title = %@", albumName)

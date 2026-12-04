@@ -28,10 +28,14 @@ struct MascotView: View {
     var size: CGFloat = 36
     var mood: MascotMood = .happy
     var onTap: (() -> Void)? = nil
+    /// Draw this character instead of the current theme's (theme previews).
+    var kind: ThemeCharacter? = nil
     @State private var hops = 0
 
+    private var character: ThemeCharacter { kind ?? theme.character }
+
     var body: some View {
-        if theme.hasMascot {
+        if character != .normal {
             figure
                 .keyframeAnimator(initialValue: 0.0, trigger: hops) { content, y in
                     content.offset(y: y)
@@ -44,7 +48,7 @@ struct MascotView: View {
                 .frame(width: 100, height: 100)
                 .scaleEffect(size / 100)
                 .frame(width: size, height: size)
-                .id(theme.character)
+                .id(character)
                 .transition(.scale(scale: 0.8).combined(with: .opacity))
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -52,15 +56,17 @@ struct MascotView: View {
                     if !reduceMotion { hops += 1 }
                     onTap()
                 }
+                // Without its own tap action the mascot must not swallow taps meant for an enclosing button.
+                .allowsHitTesting(onTap != nil)
                 .accessibilityElement()
-                .accessibilityLabel("\(theme.character == .dragon ? "Dragon" : "Penguin"), \(String(describing: mood))")
+                .accessibilityLabel("\(character == .dragon ? "Dragon" : "Penguin"), \(String(describing: mood))")
                 .accessibilityAddTraits(onTap == nil ? [] : .isButton)
         }
     }
 
     @ViewBuilder private var figure: some View {
         let motion = MascotMotion.params(mood, reduceMotion: reduceMotion)
-        if theme.character == .dragon {
+        if character == .dragon {
             DragonFigure(mood: mood, motion: motion, still: reduceMotion)
         } else {
             PenguinFigure(mood: mood, motion: motion, still: reduceMotion)
