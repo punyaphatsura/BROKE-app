@@ -9,29 +9,25 @@ import Photos
 import PhotosUI
 import SwiftUI
 
-private enum TransactionContentPositionKey: PreferenceKey {
-    static var defaultValue: [UUID: CGFloat] = [:]
-    static func reduce(value: inout [UUID: CGFloat], nextValue: () -> [UUID: CGFloat]) {
-        value.merge(nextValue()) { _, new in new }
-    }
-}
-
 struct HomeView: View {
     @EnvironmentObject var transactionStore: TransactionStore
     @EnvironmentObject var photoService: PhotoService
+    @EnvironmentObject var feedback: FeedbackCenter
     @StateObject private var scannerViewModel = SlipScannerViewModel()
     @StateObject private var viewModel = HomeViewModel()
     @Environment(\.scenePhase) var scenePhase
+    @Namespace private var ns
 
     @State private var newSlipsCount: Int = 0
     @State private var showingQuotaAlert = false
-    @State private var isLastBatchExpanded: Bool = false
     @State private var showStickyHeader = false
     @State private var stickyDate: Date = Date()
     @State private var stickyExpense: Double = 0
     @State private var stickyIncome: Double = 0
     @State private var transactionContentPositions: [UUID: CGFloat] = [:]
     @State private var scrollOffset: CGFloat = 0
+    @State private var monthForward = true
+    @State private var didGreet = false
     @EnvironmentObject var theme: ThemeManager
     @AppStorage("userName") private var userName: String = ""
 
@@ -51,7 +47,7 @@ struct HomeView: View {
         let uniqueNames = NSOrderedSet(array: banks.map { $0.rawValue })
             .array as? [String] ?? []
         guard !uniqueNames.isEmpty else { return "Tap Scan to review" }
-        return "From " + uniqueNames.prefix(4).joined(separator: " · ")
+        return uniqueNames.prefix(4).joined(separator: " and ")
     }
 
     var groupedTransactions: [(key: Date, value: [Transaction])] {
@@ -92,27 +88,48 @@ struct HomeView: View {
             .reduce(0.0) { $0 + $1.amount } / 12.0
     }
 
+    /// Today's income minus own spending, for the mascot tap reaction.
+    private var todayNet: Double {
+        transactionStore.getAllTransactions()
+            .filter { Calendar.current.isDateInToday($0.date) }
+            .reduce(0) { sum, t in
+                t.type == .income ? sum + t.amount : (t.isOwnExpense ? sum - t.amount : sum)
+            }
+    }
+
+    private var monthKey: String { "\(viewModel.currentYear)-\(viewModel.currentMonth)" }
+
     var body: some View {
         ZStack(alignment: .top) {
-            theme.background.ignoresSafeArea()
+            theme.bg.ignoresSafeArea()
 
             ScrollView {
-                VStack(spacing: 0) {
+                VStack(spacing: 14) {
                     characterHeader
-                    heroBalanceCard
-                    PendingReimbursementsCard()
-                    if !viewModel.recentScannedTransactions.isEmpty {
-                        slipBanner
+                    monthSwitcher
+                    VStack(spacing: 14) {
+                        heroBalanceCard
+                        PendingReimbursementsCard()
+                        if scannerViewModel.isProcessing && newSlipsCount > 0 {
+                            scanProgressCard.liftTransition()
+                        }
+                        if !viewModel.recentScannedTransactions.isEmpty {
+                            slipBanner.liftTransition()
+                        }
+                        lazyTransactionList
                     }
-                    lazyTransactionList
-                        .padding(.bottom, 80)
+                    .id(monthKey)
+                    .monthSlideTransition(forward: monthForward)
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 110)
                 .coordinateSpace(name: "homeContent")
+                .motion(Motion.spring, value: scannerViewModel.isProcessing)
+                .motion(Motion.spring, value: viewModel.recentScannedTransactions.isEmpty)
             }
             // Reserve space equal to the sticky header height so it never covers a row
             .safeAreaInset(edge: .top, spacing: 0) {
-                Color.clear.frame(height: showStickyHeader ? 52 : 0)
-                    .animation(.easeInOut(duration: 0.2), value: showStickyHeader)
+                Color.clear.frame(height: showStickyHeader ? 64 : 0)
             }
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 geo.contentOffset.y
@@ -125,16 +142,11 @@ struct HomeView: View {
                 updateStickyHeaderFromPositions()
             }
             .refreshable { await refreshData() }
-            .sheet(isPresented: $viewModel.showingAddTransaction) {
+            .smoothSheet(isPresented: $viewModel.showingAddTransaction, source: "add", in: ns) {
                 AddTransactionView()
             }
-            .sheet(item: $viewModel.selectedTransactionForReview) { transaction in
+            .smoothSheet(item: $viewModel.selectedTransactionForReview, source: { AnyHashable($0.id) }, in: ns) { transaction in
                 AddTransactionView(transactionToEdit: transaction)
-            }
-            .alert("Limit Exceeded", isPresented: $showingQuotaAlert) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text("The daily limit for Gemini API has been reached. Please try again later.")
             }
             .onReceive(photoService.$isLoadingComplete) { isComplete in
                 if isComplete { triggerBatchScan() }
@@ -144,7 +156,13 @@ struct HomeView: View {
             }
             .onReceive(scannerViewModel.$errorMessage) { error in
                 if let error, error.contains("quota") || error.contains("429") || error.contains("RESOURCE_EXHAUSTED") {
-                    showingQuotaAlert = true
+                    withMotion { showingQuotaAlert = true }
+                    feedback.react(.quota, character: theme.character)
+                }
+            }
+            .onChange(of: scannerViewModel.isProcessing) { _, processing in
+                if processing, newSlipsCount > 0 {
+                    feedback.react(.scanning(done: max(0, processedCount), total: newSlipsCount), character: theme.character)
                 }
             }
             .onAppear {
@@ -152,6 +170,10 @@ struct HomeView: View {
                 rebuildScrollCaches()
                 if newSlipsCount == 0 && unprocessedCount > 0 {
                     newSlipsCount = unprocessedCount
+                }
+                if !didGreet {
+                    didGreet = true
+                    feedback.react(.open(Date()), character: theme.character)
                 }
             }
             .onChange(of: viewModel.currentMonth) { updateTransactionsList() }
@@ -165,7 +187,13 @@ struct HomeView: View {
                     cumulativeExpense: stickyExpense,
                     cumulativeIncome: stickyIncome
                 )
-                .transition(.opacity)
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
+                .reducibleTransition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            if showingQuotaAlert {
+                quotaAlert
             }
         }
     }
@@ -173,182 +201,270 @@ struct HomeView: View {
     // MARK: - Subviews
 
     private var characterHeader: some View {
-        HStack(alignment: .top, spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(theme.primary.opacity(0.15))
-                    .frame(width: 44, height: 44)
-                MascotView(size: 30, mood: .happy)
-            }
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(userName.isEmpty ? "Hi, there." : "Hi, \(userName).")
-                    .font(.system(size: 22, weight: .semibold, design: .rounded))
-                    .foregroundColor(theme.textPrimary)
-                Text(viewModel.monthYearString)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(theme.textSecondary)
-            }
-
-            Spacer()
-
-            HStack(spacing: 0) {
-                Button(action: viewModel.previousMonth) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(theme.textSecondary)
-                        .frame(width: 32, height: 32)
+        HStack(spacing: 12) {
+            Button {
+                feedback.react(.tap(todayNet: todayNet), character: theme.character)
+            } label: {
+                ZStack {
+                    Circle().fill(theme.core).overlay(Circle().strokeBorder(theme.ring, lineWidth: 1))
+                    if theme.hasMascot {
+                        MascotView(size: 38, mood: feedback.mood)
+                    } else {
+                        Text(String(userName.first ?? "B").uppercased())
+                            .font(.jakarta(17, .bold))
+                            .foregroundStyle(theme.ink)
+                    }
                 }
-                Button(action: viewModel.nextMonth) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(theme.textSecondary)
-                        .frame(width: 32, height: 32)
-                }
-                .disabled(viewModel.isCurrentMonthAndYear)
+                .frame(width: 46, height: 46)
             }
+            .buttonStyle(PressableStyle())
+            .accessibilityLabel(theme.hasMascot ? "Tap the mascot" : "Today so far")
 
-            Button(action: { viewModel.showingAddTransaction = true }) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(userName.isEmpty ? "Hi there" : userName)
+                    .font(.jakarta(20, .bold))
+                    .tracking(-0.4)
+                    .foregroundStyle(theme.ink)
+                Text(feedback.line)
+                    .font(.jakarta(13))
+                    .foregroundStyle(theme.muted)
+                    .lineLimit(2)
+                    .id(feedback.line)
+                    .reducibleTransition(.push(from: .bottom))
+            }
+            .clipped()
+            .motion(Motion.snappy, value: feedback.line)
+
+            Spacer(minLength: 8)
+
+            Button { viewModel.showingAddTransaction = true } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(theme.cardBackground)
-                    .frame(width: 44, height: 44)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14)
-                            .fill(theme.primary)
-                    )
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(theme.onAccent)
+                    .frame(width: 48, height: 48)
+                    .background(Circle().fill(theme.accent))
+                    .shadow(color: .black.opacity(0.18), radius: 14, y: 8)
             }
+            .buttonStyle(PressableStyle())
+            .matchedTransitionSource(id: "add", in: ns)
+            .accessibilityLabel("Add transaction")
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 4)
         .padding(.top, 8)
-        .padding(.bottom, 18)
+    }
+
+    private var monthSwitcher: some View {
+        HStack {
+            Button { changeMonth(forward: false) } label: { chevron("chevron.left") }
+                .accessibilityLabel("Previous month")
+            Spacer()
+            Text(viewModel.monthYearString)
+                .font(.jakarta(14, .semibold))
+                .foregroundStyle(theme.ink)
+                .contentTransition(.opacity)
+            Spacer()
+            Button { changeMonth(forward: true) } label: { chevron("chevron.right") }
+                .disabled(viewModel.isCurrentMonthAndYear)
+                .opacity(viewModel.isCurrentMonthAndYear ? 0.4 : 1)
+                .accessibilityLabel("Next month")
+        }
+        .padding(4)
+        .background(Capsule().fill(theme.shell))
+        .overlay(Capsule().strokeBorder(theme.ring, lineWidth: 1))
+    }
+
+    private func chevron(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(theme.ink)
+            .frame(width: 40, height: 40)
+            .background(Circle().fill(theme.core))
     }
 
     private var heroBalanceCard: some View {
-        ZStack(alignment: .topTrailing) {
-            Circle()
-                .fill(Color.white.opacity(0.16))
-                .frame(width: 140, height: 140)
-                .offset(x: 30, y: -30)
-            Circle()
-                .fill(Color.white.opacity(0.10))
-                .frame(width: 60, height: 60)
-                .offset(x: -20, y: 30)
-
-            VStack(alignment: .leading, spacing: 0) {
-                Text("NET THIS MONTH")
-                    .font(.system(size: 11, weight: .semibold))
-                    .tracking(0.8)
-                    .foregroundColor(theme.cardBackground.opacity(0.85))
-
-                let net = transactionStore.totalIncome() - transactionStore.totalExpense()
-                Text((net < 0 ? "−" : "") + "฿" + String(format: "%.0f", abs(net)))
-                    .font(.system(size: 52, weight: .semibold, design: .rounded))
-                    .foregroundColor(theme.cardBackground)
-                    .padding(.top, 10)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-
-                HStack(spacing: 8) {
-                    HeroStatPill(label: "IN",  amount: transactionStore.totalIncome(),  textColor: theme.cardBackground)
-                    HeroStatPill(label: "OUT", amount: transactionStore.totalExpense(), textColor: theme.cardBackground)
-                }
-                .padding(.top, 14)
-
-                if annualMonthlyBurden > 0 {
-                    HStack(spacing: 4) {
-                        Image(systemName: "calendar.circle")
-                            .font(.caption)
-                        Text("Annual burden ≈ \(annualMonthlyBurden.formattedCurrency)/mo")
-                            .font(.caption)
+        let income = transactionStore.totalIncome()
+        let expense = transactionStore.totalExpense()
+        let net = income - expense
+        return BezelShell {
+            VStack(spacing: 5) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Eyebrow("Net this month")
+                    Text((net < 0 ? "−" : "") + net.baht)
+                        .font(.jakarta(50, .bold))
+                        .tracking(-2.2)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .rollingNumber(net)
+                        .padding(.top, 14)
+                    if annualMonthlyBurden > 0 {
+                        Text("After \(annualMonthlyBurden.baht) set aside for yearly bills")
+                            .font(.jakarta(13))
+                            .foregroundStyle(theme.muted)
+                            .padding(.top, 8)
                     }
-                    .foregroundColor(theme.textSecondary)
-                    .padding(.top, 4)
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .bezelCore()
+
+                HStack(spacing: 5) {
+                    statTile("In", value: income, text: "+" + income.baht, color: theme.income)
+                    statTile("Out", value: expense, text: "−" + expense.baht, color: theme.ink)
                 }
             }
-            .padding(22)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(
-            RoundedRectangle(cornerRadius: 28)
-                .fill(theme.primary)
-        )
+    }
+
+    private func statTile(_ label: String, value: Double, text: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.jakarta(12)).foregroundStyle(theme.muted)
+            Text(text)
+                .font(.jakarta(20, .bold))
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .rollingNumber(value)
+        }
         .padding(.horizontal, 16)
-        .padding(.bottom, 14)
-        .clipShape(RoundedRectangle(cornerRadius: 28))
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .bezelCore(fill: theme.core2)
+    }
+
+    private var scanProgressCard: some View {
+        let total = max(newSlipsCount, 1)
+        let done = min(max(processedCount, 0), total)
+        return BezelCard {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Eyebrow("Reading slips")
+                    Spacer()
+                    Text("\(done) of \(newSlipsCount)")
+                        .font(.jakarta(14, .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.ink)
+                        .rollingNumber(Double(done))
+                }
+                GeometryReader { geo in
+                    Capsule().fill(theme.bar)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(theme.accent)
+                                .frame(width: geo.size.width * CGFloat(done) / CGFloat(total))
+                        }
+                }
+                .frame(height: 8)
+                .padding(.top, 12)
+                .motion(Motion.spring, value: done)
+                Text("Pull down any time to check for new slips")
+                    .font(.jakarta(12))
+                    .foregroundStyle(theme.muted)
+                    .padding(.top, 8)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var slipBanner: some View {
-        HStack(spacing: 12) {
+        let count = viewModel.recentScannedTransactions.count
+        return HStack(spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(theme.primary.opacity(0.15))
-                    .frame(width: 44, height: 44)
-                MascotView(size: 30, mood: .alert)
+                Circle().fill(theme.pillBg)
+                if theme.hasMascot {
+                    MascotView(size: 34, mood: .alert)
+                } else {
+                    Image(systemName: "viewfinder")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(theme.accentText)
+                }
             }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(theme.character == .penguin
-                     ? "I caught \(viewModel.recentScannedTransactions.count) slips!"
-                     : "Rawr! Found \(viewModel.recentScannedTransactions.count) slips!")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(theme.textPrimary)
+            .frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(theme.character == .normal ? "\(count) new slips added"
+                     : theme.character == .penguin ? "I caught \(count) new slips" : "Found \(count) new slips")
+                    .font(.jakarta(15, .semibold))
+                    .foregroundStyle(theme.ink)
+                    .rollingNumber(Double(count))
                 Text(slipBannerBankSources)
-                    .font(.system(size: 12))
-                    .foregroundColor(theme.textSecondary)
+                    .font(.jakarta(12))
+                    .foregroundStyle(theme.muted)
             }
-
             Spacer()
-
-            Image(systemName: "chevron.right")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(theme.textSecondary)
         }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 22)
-                .fill(theme.cardBackground)
-                .shadow(color: theme.textPrimary.opacity(0.05), radius: 8, x: 0, y: 2)
-        )
-        .padding(.horizontal, 16)
-        .padding(.bottom, 14)
+        .padding(.leading, 6)
+        .padding(.trailing, 16)
+        .padding(.vertical, 6)
+        .background(Capsule().fill(theme.core))
+        .overlay(Capsule().strokeBorder(theme.ring, lineWidth: 1))
+        .shadow(color: .black.opacity(0.12), radius: 16, y: 10)
     }
 
     private var lazyTransactionList: some View {
-        LazyVStack(spacing: 0) {
+        LazyVStack(spacing: 14) {
             ForEach(groupedTransactions, id: \.key) { section in
-                TransactionSectionHeader(date: section.key, transactions: section.value)
-                    .background(theme.background)
-
-                VStack(spacing: 0) {
-                    let sorted = section.value.sorted(by: { $0.date > $1.date })
-                    ForEach(sorted) { transaction in
-                        TransactionRow(transaction: transaction)
-                            .padding(.horizontal, 16)
-                            .background(
-                                GeometryReader { geo in
-                                    Color(theme.cardBackground).preference(
-                                        key: TransactionContentPositionKey.self,
-                                        value: [transaction.id: geo.frame(in: .named("homeContent")).minY]
-                                    )
-                                }
-                            )
-                        if transaction.id != sorted.last?.id {
-                            Divider()
-                                .padding(.leading, 72)
-                                .padding(.horizontal, 16)
-                        }
-                    }
-                }
-                .background(theme.cardBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
+                DaySection(date: section.key, transactions: section.value, namespace: ns, trackPositions: true)
+                    .liftTransition()
             }
         }
     }
 
+    private var quotaAlert: some View {
+        ZStack {
+            Color.black.opacity(0.45)
+                .ignoresSafeArea()
+                .onTapGesture { withMotion { showingQuotaAlert = false } }
+                .transition(.opacity)
+            BezelCard(padding: 18) {
+                VStack(spacing: 8) {
+                    ZStack {
+                        Circle().fill(theme.warnBg)
+                        if theme.hasMascot {
+                            MascotView(size: 52, mood: .sleepy)
+                        } else {
+                            Image(systemName: "clock")
+                                .font(.system(size: 26, weight: .medium))
+                                .foregroundStyle(theme.warnFg)
+                        }
+                    }
+                    .frame(width: 64, height: 64)
+                    .padding(.bottom, 4)
+                    Text("Daily limit reached")
+                        .font(.jakarta(18, .bold))
+                        .foregroundStyle(theme.ink)
+                    Text("Gemini has read all the slips it can today. Slips with a QR code still work. Pull down tomorrow to read the rest.")
+                        .font(.jakarta(14))
+                        .foregroundStyle(theme.muted)
+                        .multilineTextAlignment(.center)
+                    Button { withMotion { showingQuotaAlert = false } } label: {
+                        Text("OK")
+                            .font(.jakarta(15, .bold))
+                            .foregroundStyle(theme.bg)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .background(Capsule().fill(theme.ink))
+                    }
+                    .buttonStyle(PressableStyle())
+                    .padding(.top, 8)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .frame(width: 300)
+            .accessibilityAddTraits(.isModal)
+            .reducibleTransition(.scale(scale: 0.94).combined(with: .opacity))
+        }
+        .zIndex(2)
+    }
+
     // MARK: - Actions
+
+    private func changeMonth(forward: Bool) {
+        withMotion(Motion.gentle) {
+            monthForward = forward
+            if forward { viewModel.nextMonth() } else { viewModel.previousMonth() }
+            updateTransactionsList()
+        }
+    }
 
     private func updateTransactionsList() {
         transactionStore.transactions = viewModel.getTransactions(from: transactionStore)
@@ -365,10 +481,9 @@ struct HomeView: View {
         let transYear = calendar.component(.year, from: slipData.parsedDate ?? Date())
 
         if transMonth == viewModel.currentMonth, transYear == viewModel.currentYear {
-            updateTransactionsList()
+            withMotion { updateTransactionsList() }
         }
 
-        // Optional: Provide feedback (haptic or toast)
         let generator = UINotificationFeedbackGenerator()
         generator.notificationOccurred(.success)
     }
@@ -378,9 +493,9 @@ struct HomeView: View {
         if unprocessedCount > 0 {
             // Set the fixed count for this batch
             newSlipsCount = viewModel.recentScannedTransactions.count + unprocessedCount
+            feedback.react(.slipsFound(unprocessedCount), character: theme.character)
         }
-        scannerViewModel.processBatch(assets: photoService.assets) { count in
-        }
+        scannerViewModel.processBatch(assets: photoService.assets) { _ in }
     }
 
     private func refreshData() async {
@@ -390,13 +505,13 @@ struct HomeView: View {
 
         await MainActor.run {
             triggerBatchScan()
-            updateTransactionsList()
+            withMotion { updateTransactionsList() }
         }
     }
 
     private func updateStickyHeaderFromPositions() {
         guard scrollOffset > 0 else {
-            withAnimation(.easeInOut(duration: 0.15)) { showStickyHeader = false }
+            if showStickyHeader { withMotion(Motion.snappy) { showStickyHeader = false } }
             return
         }
         guard !transactionContentPositions.isEmpty else { return }
@@ -412,39 +527,20 @@ struct HomeView: View {
         guard let (txnId, _) = candidate else { return }
 
         let date = sectionDateCache[txnId] ?? stickyDate
+        let expense = cumExpenseCache[txnId] ?? 0
+        let income = cumIncomeCache[txnId] ?? 0
+        guard !showStickyHeader || date != stickyDate || expense != stickyExpense || income != stickyIncome else { return }
 
-        withAnimation(.easeInOut(duration: 0.2)) {
+        withMotion(Motion.snappy) {
             showStickyHeader = true
             stickyDate = date
-            stickyExpense = cumExpenseCache[txnId] ?? 0
-            stickyIncome = cumIncomeCache[txnId] ?? 0
+            stickyExpense = expense
+            stickyIncome = income
         }
     }
 }
 
-private struct HeroStatPill: View {
-    let label: String
-    let amount: Double
-    let textColor: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(0.5)
-                .foregroundColor(textColor.opacity(0.85))
-            Text("฿" + String(format: "%.0f", amount))
-                .font(.system(size: 18, weight: .semibold, design: .rounded))
-                .foregroundColor(textColor)
-        }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 14)
-        .background(Color.white.opacity(0.18))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
+/// Floating glass pill with running totals for the day at the top of the screen.
 private struct StickyScrollHeader: View {
     let date: Date
     let cumulativeExpense: Double
@@ -452,120 +548,36 @@ private struct StickyScrollHeader: View {
     @EnvironmentObject var theme: ThemeManager
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(date, format: .dateTime.weekday(.abbreviated))
-                        .font(.system(size: 10, weight: .bold))
-                        .tracking(0.5)
-                        .textCase(.uppercase)
-                        .foregroundColor(theme.textSecondary)
-                    Text(date, format: .dateTime.day().month(.abbreviated))
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .foregroundColor(theme.textPrimary)
-                }
-
-                Spacer()
-
-                HStack(spacing: 14) {
-                    if cumulativeIncome > 0 {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.down.left")
-                                .font(.system(size: 11))
-                                .foregroundColor(theme.income)
-                            Text(cumulativeIncome.formattedCurrency)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(theme.income)
-                                .contentTransition(.numericText())
-                                .animation(.easeInOut(duration: 0.25), value: cumulativeIncome)
-                        }
-                    }
-                    if cumulativeExpense > 0 {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 11))
-                                .foregroundColor(theme.expense)
-                            Text(cumulativeExpense.formattedCurrency)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(theme.expense)
-                                .contentTransition(.numericText(countsDown: true))
-                                .animation(.easeInOut(duration: 0.25), value: cumulativeExpense)
-                        }
-                    }
-                }
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(date, format: .dateTime.weekday(.abbreviated))
+                    .font(.jakarta(11))
+                    .foregroundStyle(theme.muted)
+                Text(date, format: .dateTime.day().month(.abbreviated))
+                    .font(.jakarta(15, .bold))
+                    .foregroundStyle(theme.ink)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
-            .background(theme.background.opacity(0.97))
-
-            Rectangle()
-                .fill(theme.separator)
-                .frame(height: 0.5)
+            Spacer()
+            total("In so far", cumulativeIncome, color: theme.income)
+            total("Out so far", cumulativeExpense, color: theme.ink)
         }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .background(Capsule().fill(.ultraThinMaterial))
+        .background(Capsule().fill(theme.glass))
+        .overlay(Capsule().strokeBorder(theme.ring, lineWidth: 1))
+        .shadow(color: .black.opacity(0.18), radius: 20, y: 12)
+        .accessibilityElement(children: .combine)
     }
-}
 
-struct TransactionThumbnailView: View {
-    let transaction: Transaction
-    @EnvironmentObject var theme: ThemeManager
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                if let bank = transaction.bank, let iconName = bank.iconName {
-                    Image(iconName)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 24, height: 24)
-                        .cornerRadius(4)
-                } else {
-                    Image(systemName: "building.columns.fill")
-                        .foregroundColor(theme.textSecondary)
-                        .frame(width: 24, height: 24)
-                }
-
-                Spacer()
-
-                Text(transaction.amount.formattedCurrency)
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(theme.textPrimary)
-            }
-
-            Spacer()
-
-            HStack {
-                Spacer()
-                if let category = transaction.categoryId {
-                    Image(systemName: category.icon)
-                        .font(.system(size: 24))
-                        .foregroundColor(category.color)
-                } else if let incomeCategory = transaction.incomeCategoryId {
-                    Image(systemName: incomeCategory.icon)
-                        .font(.system(size: 24))
-                        .foregroundColor(incomeCategory.color)
-                } else if transaction.type == .transfer {
-                    Image(systemName: "arrow.left.arrow.right")
-                        .font(.system(size: 24))
-                        .foregroundColor(theme.primary)
-                } else {
-                    Image(systemName: "questionmark.circle")
-                        .font(.system(size: 24))
-                        .foregroundColor(theme.textSecondary)
-                }
-                Spacer()
-            }
-
-            Spacer()
-
-            Text(transaction.date, style: .date)
-                .font(.caption2)
-                .foregroundColor(theme.textSecondary)
-                .lineLimit(1)
+    private func total(_ label: String, _ value: Double, color: Color) -> some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            Text(label).font(.jakarta(11)).foregroundStyle(theme.muted)
+            Text(value.baht)
+                .font(.jakarta(15, .bold))
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .rollingNumber(value)
         }
-        .padding(8)
-        .frame(width: 120, height: 100)
-        .background(theme.cardBackground)
-        .cornerRadius(10)
-        .shadow(color: theme.textPrimary.opacity(0.1), radius: 2, x: 0, y: 1)
     }
 }

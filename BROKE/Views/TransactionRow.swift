@@ -8,125 +8,136 @@ import SwiftUI
 struct TransactionRow: View {
     @EnvironmentObject var transactionStore: TransactionStore
     @EnvironmentObject var theme: ThemeManager
+    @EnvironmentObject var feedback: FeedbackCenter
     let transaction: Transaction
+    let namespace: Namespace.ID
     @State private var showingEditSheet = false
 
+    private var title: String {
+        if !transaction.description.isEmpty { return transaction.description }
+        return categoryName
+    }
+
+    private var categoryName: String {
+        switch transaction.type {
+        case .expense: return transaction.categoryId?.displayName ?? ""
+        case .income: return transaction.incomeCategoryId?.displayName ?? ""
+        case .transfer: return "Transfer"
+        }
+    }
+
+    private var detail: String {
+        if let subs = transaction.subTransactions, !subs.isEmpty {
+            return subs.map { $0.categoryId.displayName }.joined(separator: ", ")
+        }
+        return categoryName
+    }
+
+    private var signedAmount: Double {
+        switch transaction.type {
+        case .income: return transaction.amount
+        case .expense: return -transaction.amount
+        case .transfer: return 0
+        }
+    }
+
     var body: some View {
-        HStack(spacing: 14) {
-            if transaction.type == .expense {
-                if let categoryId = transaction.categoryId,
-                   let category = ExpenseCategory(rawValue: categoryId.rawValue) {
-                    Menu {
-                        ForEach(ExpenseCategory.allCases) { cat in
-                            Button(action: {
-                                var newTransaction = transaction
-                                newTransaction.categoryId = cat
-                                transactionStore.updateTransaction(newTransaction)
-                            }) {
-                                Label(cat.displayName, systemImage: cat.icon)
-                            }
-                        }
-                    } label: {
-                        Image(systemName: category.icon)
-                            .foregroundColor(category.color)
-                            .font(.system(size: 26))
-                            .frame(width: 36, alignment: .center)
-                    }
-                }
-            } else if transaction.type == .income {
-                if let categoryId = transaction.incomeCategoryId,
-                   let category = IncomeCategory(rawValue: categoryId.rawValue) {
-                    Menu {
-                        ForEach(IncomeCategory.allCases) { cat in
-                            Button(action: {
-                                var newTransaction = transaction
-                                newTransaction.incomeCategoryId = cat
-                                transactionStore.updateTransaction(newTransaction)
-                            }) {
-                                Label(cat.displayName, systemImage: cat.icon)
-                            }
-                        }
-                    } label: {
-                        Image(systemName: category.icon)
-                            .foregroundColor(category.color)
-                            .font(.system(size: 26))
-                            .frame(width: 36, alignment: .center)
-                    }
-                }
-            } else {
-                Image(systemName: "arrow.left.arrow.right")
-                    .foregroundColor(theme.primary)
-                    .font(.system(size: 26))
-                    .frame(width: 36)
-            }
+        HStack(spacing: 12) {
+            categoryControl
 
-            VStack(alignment: .leading) {
-                if transaction.type == .expense {
-                    if let category = transaction.categoryId {
-                        Text(category.displayName)
-                            .font(.headline)
-                            .foregroundColor(theme.textPrimary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.jakarta(15, .medium))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    if let bank = transaction.bank, bank != .unknown {
+                        Text(bank.rawValue)
+                            .font(.jakarta(10, .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .foregroundStyle(theme.accentText)
+                            .background(Capsule().fill(theme.pillBg))
                     }
-                } else if transaction.type == .income {
-                    if let category = transaction.incomeCategoryId {
-                        Text(category.displayName)
-                            .font(.headline)
-                            .foregroundColor(theme.textPrimary)
-                    }
-                } else {
-                    Text("Transfer")
-                        .font(.headline)
-                        .foregroundColor(theme.textPrimary)
-                }
-                Text(transaction.description)
-                    .font(.subheadline)
-                    .foregroundColor(theme.textSecondary)
-
-                if let bank = transaction.bank, bank != .unknown {
-                    Text(bank.rawValue)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(theme.primary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule()
-                                .fill(theme.primary.opacity(0.12))
-                        )
-                }
-
-                if let subTransactions = transaction.subTransactions, !subTransactions.isEmpty {
-                    Text(subTransactions.map { $0.categoryId.displayName }.joined(separator: ", "))
-                        .font(.caption2)
-                        .foregroundColor(theme.textSecondary)
+                    Text(detail)
+                        .font(.jakarta(12))
+                        .foregroundStyle(theme.muted)
                         .lineLimit(1)
                 }
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            Text(transaction.amount.formattedCurrency)
-                .font(.headline)
-                .foregroundColor(
-                    transaction.type == .income ? theme.income :
-                    transaction.type == .expense ? theme.expense :
-                    theme.textPrimary
-                )
+            Text(transaction.type == .transfer ? transaction.amount.baht : signedAmount.signedBaht)
+                .font(.jakarta(15, .bold))
+                .monospacedDigit()
+                .foregroundStyle(transaction.type == .income ? theme.income : theme.ink)
+                .rollingNumber(transaction.amount)
         }
-        .padding(.vertical, 10)
-        .sheet(isPresented: $showingEditSheet) {
-            AddTransactionView(transactionToEdit: transaction)
-                .environmentObject(transactionStore)
-        }
+        .padding(.vertical, 11)
+        .background(theme.core)
         .contentShape(Rectangle())
-        .onTapGesture {
-            showingEditSheet = true
-        }
+        .matchedTransitionSource(id: transaction.id, in: namespace)
+        .onTapGesture { showingEditSheet = true }
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 23, style: .continuous))
         .contextMenu {
+            Button { showingEditSheet = true } label: { Label("Edit", systemImage: "pencil") }
             Button(role: .destructive) {
-                transactionStore.deleteTransactionById(transaction.id)
+                withMotion { transactionStore.deleteTransactionById(transaction.id) }
+                feedback.react(.deleted, character: theme.character)
             } label: {
                 Label("Delete", systemImage: "trash")
             }
+        }
+        .smoothSheet(isPresented: $showingEditSheet, source: transaction.id, in: namespace) {
+            AddTransactionView(transactionToEdit: transaction)
+        }
+    }
+
+    @ViewBuilder private var categoryControl: some View {
+        switch transaction.type {
+        case .expense:
+            if let category = transaction.categoryId {
+                Menu {
+                    ForEach(ExpenseCategory.allCases) { cat in
+                        Button {
+                            var updated = transaction
+                            updated.categoryId = cat
+                            withMotion(Motion.snappy) { transactionStore.updateTransaction(updated) }
+                        } label: {
+                            Label(cat.displayName, systemImage: cat.icon)
+                        }
+                    }
+                } label: {
+                    CategoryIcon(systemImage: category.icon, hex: category.hex)
+                }
+                .accessibilityLabel("Category: \(category.displayName). Change category")
+            }
+        case .income:
+            if let category = transaction.incomeCategoryId {
+                Menu {
+                    ForEach(IncomeCategory.allCases) { cat in
+                        Button {
+                            var updated = transaction
+                            updated.incomeCategoryId = cat
+                            withMotion(Motion.snappy) { transactionStore.updateTransaction(updated) }
+                        } label: {
+                            Label(cat.displayName, systemImage: cat.icon)
+                        }
+                    }
+                } label: {
+                    CategoryIcon(systemImage: category.icon, hex: category.hex)
+                }
+                .accessibilityLabel("Category: \(category.displayName). Change category")
+            }
+        case .transfer:
+            ZStack {
+                Circle().fill(theme.pillBg)
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(theme.accentText)
+            }
+            .frame(width: 38, height: 38)
         }
     }
 }

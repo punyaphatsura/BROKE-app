@@ -10,17 +10,13 @@ struct TransactionListView: View {
     @EnvironmentObject var theme: ThemeManager
     @State private var showingAddTransaction = false
     @State private var filterType: TransactionType? = nil
+    @Namespace private var ns
     var customTransactions: [Transaction]?
 
     var filteredTransactions: [Transaction] {
-        if let custom = customTransactions {
-            return custom
-        }
-        if let filterType = filterType {
-            return transactionStore.transactions.filter { $0.type == filterType }
-        } else {
-            return transactionStore.transactions
-        }
+        let base = customTransactions ?? transactionStore.transactions
+        guard let filterType else { return base }
+        return base.filter { $0.type == filterType }
     }
 
     var groupedTransactions: [(key: Date, value: [Transaction])] {
@@ -31,158 +27,71 @@ struct TransactionListView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let txns = customTransactions {
-                let totalExpense = txns.filter { $0.isOwnExpense }.reduce(0) { $0 + $1.amount }
-                let totalIncome = txns.filter { $0.type == .income }.reduce(0) { $0 + $1.amount }
-                HStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(txns.count) transactions")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(theme.textSecondary)
-                        if totalExpense > 0 && totalIncome > 0 {
-                            Text(totalExpense.formattedCurrency)
-                                .font(.system(size: 22, weight: .bold, design: .rounded))
-                                .foregroundColor(theme.expense)
-                        } else if totalIncome > 0 {
-                            Text(totalIncome.formattedCurrency)
-                                .font(.system(size: 22, weight: .bold, design: .rounded))
-                                .foregroundColor(theme.income)
-                        } else {
-                            Text(totalExpense.formattedCurrency)
-                                .font(.system(size: 22, weight: .bold, design: .rounded))
-                                .foregroundColor(theme.expense)
-                        }
-                    }
-                    Spacer()
-                    if totalIncome > 0 {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text("Income")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundColor(theme.textSecondary)
-                            Text(totalIncome.formattedCurrency)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(theme.income)
-                        }
-                    }
-                    if totalExpense > 0 {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text("Expense")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundColor(theme.textSecondary)
-                            Text(totalExpense.formattedCurrency)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(theme.expense)
-                        }
-                    }
+        ScrollView {
+            VStack(spacing: 14) {
+                if let txns = customTransactions {
+                    summary(txns)
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-                .background(theme.cardBackground)
+                PillSegmented(selection: $filterType, options: [(nil, "All"), (.income, "Income"), (.expense, "Expense")])
 
-                Divider()
-            } else {
-                Picker("Filter", selection: $filterType) {
-                    Text("All").tag(nil as TransactionType?)
-                    Text("Income").tag(TransactionType.income as TransactionType?)
-                    Text("Expense").tag(TransactionType.expense as TransactionType?)
-                }
-                .pickerStyle(SegmentedPickerStyle())
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-            }
-
-            List {
-                ForEach(groupedTransactions, id: \.key) { section in
-                    Section(header: TransactionSectionHeader(date: section.key, transactions: section.value)) {
-                        ForEach(section.value.sorted(by: { $0.date > $1.date })) { transaction in
-                            TransactionRow(transaction: transaction)
-                                .listRowBackground(theme.cardBackground)
-                        }
+                LazyVStack(spacing: 14) {
+                    ForEach(groupedTransactions, id: \.key) { section in
+                        DaySection(date: section.key, transactions: section.value, namespace: ns)
+                            .liftTransition()
                     }
                 }
+                .motion(Motion.spring, value: filterType)
             }
-            .listStyle(InsetGroupedListStyle())
-            .scrollContentBackground(.hidden)
-            .background(theme.background)
-            .contentMargins(.bottom, 90, for: .scrollContent)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 110)
         }
-        .background(theme.background.ignoresSafeArea())
+        .background(theme.bg.ignoresSafeArea())
         .toolbar {
             if customTransactions == nil {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button(action: { showingAddTransaction = true }) {
                         Image(systemName: "plus")
                     }
+                    .accessibilityLabel("Add transaction")
+                    .matchedTransitionSource(id: "add", in: ns)
                 }
             }
         }
-        .sheet(isPresented: $showingAddTransaction) {
+        .smoothSheet(isPresented: $showingAddTransaction, source: "add", in: ns) {
             AddTransactionView()
         }
     }
 
-    private func deleteTransaction(_ transaction: Transaction) {
-        if let index = transactionStore.transactions.firstIndex(where: { $0.id == transaction.id }) {
-            transactionStore.transactions.remove(at: index)
-            transactionStore.saveTransactions()
-        }
-    }
-}
-
-struct TransactionSectionHeader: View {
-    let date: Date
-    let transactions: [Transaction]
-    @EnvironmentObject var theme: ThemeManager
-
-    var income: Double {
-        transactions.filter { $0.type == .income }.reduce(0) { $0 + $1.amount }
-    }
-
-    var expense: Double {
-        transactions.filter { $0.isOwnExpense }.reduce(0) { $0 + $1.amount }
-    }
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .center, spacing: 0) {
-                Text(date, format: .dateTime.weekday(.abbreviated))
-                    .font(.system(size: 10, weight: .bold))
-                    .tracking(0.5)
-                    .textCase(.uppercase)
-                    .foregroundColor(theme.textSecondary)
-                Text(date, format: .dateTime.day())
-                    .font(.system(size: 24, weight: .bold, design: .rounded))
-                    .foregroundColor(theme.textPrimary)
-            }
-            .frame(width: 44)
-
-            Spacer()
-
-            HStack(spacing: 14) {
-                if income > 0 {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.down.left")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(theme.income)
-                        Text(income.formattedCurrency)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(theme.income)
-                    }
-                }
-                if expense > 0 {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(theme.expense)
-                        Text(expense.formattedCurrency)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(theme.expense)
-                    }
+    private func summary(_ txns: [Transaction]) -> some View {
+        let totalExpense = txns.filter { $0.isOwnExpense }.reduce(0) { $0 + $1.amount }
+        let totalIncome = txns.filter { $0.type == .income }.reduce(0) { $0 + $1.amount }
+        return BezelShell {
+            VStack(spacing: 5) {
+                Eyebrow("\(txns.count) transactions")
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .bezelCore()
+                HStack(spacing: 5) {
+                    tile("Income", totalIncome, color: theme.income)
+                    tile("Expense", totalExpense, color: theme.ink)
                 }
             }
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 20)
+    }
+
+    private func tile(_ label: String, _ value: Double, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.jakarta(12)).foregroundStyle(theme.muted)
+            Text(value.baht)
+                .font(.jakarta(20, .bold))
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .rollingNumber(value)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .bezelCore(fill: theme.core2)
     }
 }
