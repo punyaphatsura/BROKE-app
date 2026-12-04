@@ -33,6 +33,7 @@ struct BROKEApp: App {
     @StateObject var transactionStore = TransactionStore()
     @StateObject var photoService = PhotoService()
     @StateObject var themeManager = ThemeManager()
+    @StateObject var feedback = FeedbackCenter()
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
 
     var body: some Scene {
@@ -47,6 +48,7 @@ struct BROKEApp: App {
             .environmentObject(transactionStore)
             .environmentObject(photoService)
             .environmentObject(themeManager)
+            .environmentObject(feedback)
         }
     }
 }
