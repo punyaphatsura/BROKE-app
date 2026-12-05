@@ -18,6 +18,12 @@ extension Double {
     var formattedCurrency: String {
         Self.currencyFormatter.string(from: NSNumber(value: self)) ?? "\(self)"
     }
+
+    /// "฿1,140" (always positive).
+    var baht: String { "฿" + abs(self).formattedCurrency }
+
+    /// "−฿1,140" / "+฿1,140"; "฿0" for zero.
+    var signedBaht: String { self == 0 ? baht : (self < 0 ? "−" : "+") + baht }
 }
 
 /// Returns all expense transactions marked as annual for the given calendar year.

@@ -12,6 +12,7 @@ struct AddTransactionView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var theme: ThemeManager
     @EnvironmentObject var transactionStore: TransactionStore
+    @EnvironmentObject var feedback: FeedbackCenter
 
     let slipData: SlipData?
     let transactionToEdit: Transaction?
@@ -37,7 +38,7 @@ struct AddTransactionView: View {
     @State private var isShowSlip: Bool = false
     @State private var showZoom: Bool = false // <- swap to zoom view AFTER the matched-geometry animation
     @State private var draftSubTransactions: [DraftSubTransaction] = [DraftSubTransaction()]
-    
+
     // Draft struct to handle text input
     struct DraftSubTransaction: Identifiable {
         let id = UUID()
@@ -47,7 +48,7 @@ struct AddTransactionView: View {
         /// nil shows and saves as the parent's date.
         var date: Date? = nil
     }
-    
+
     // For custom date picker
     @State private var showDatePicker: Bool = false
 
@@ -62,7 +63,10 @@ struct AddTransactionView: View {
 
     @State private var isCategoryExpanded: Bool = false
     @FocusState private var focusedField: Field?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var smoothImage
+    @Namespace private var ns
+    @Namespace private var chips
 
     enum Field: Hashable {
         case amount
@@ -73,132 +77,702 @@ struct AddTransactionView: View {
         case subAmount(UUID) // Focus per row
     }
 
-    // ... (init)
+    init(slipData: SlipData? = nil, transactionToEdit: Transaction? = nil) {
+        self.slipData = slipData
+        self.transactionToEdit = transactionToEdit
+    }
 
-    // ... (body) -> subTransactionsSection update
-
-    private var subTransactionsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Sub Transactions")
-                    .font(.headline)
-                    .foregroundColor(theme.textSecondary)
-
-                Button(action: { showSubTextInput = true }) {
-                    Image(systemName: "text.badge.plus")
-                        .font(.caption)
-                        .foregroundColor(theme.primary)
-                        .padding(6)
-                        .background(theme.primary.opacity(0.1))
-                        .cornerRadius(8)
-                }
-
-                Spacer()
-
-                // Add Remaining Button
-                if remainingAmount > 0 {
-                    Button(action: addRemainingAmount) {
-                        Text("Add Remaining (\(remainingAmount.formattedCurrency))")
-                            .font(.caption)
-                            .fontWeight(.medium)
-                            .foregroundColor(theme.primary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(theme.primary.opacity(0.1))
-                            .cornerRadius(12)
-                    }
-                }
-            }
-            .padding(.horizontal)
-
-            VStack(spacing: 0) {
-                ForEach($draftSubTransactions) { $draft in
-                    HStack(spacing: 12) {
-                        // Category Menu — colored circle icon
-                        Menu {
-                            ForEach(ExpenseCategory.allCases) { category in
-                                Button(action: { draft.category = category }) {
-                                    Label(category.displayName, systemImage: category.icon)
-                                }
-                            }
-                        } label: {
-                            ZStack {
-                                Circle()
-                                    .fill(draft.category.color.opacity(0.18))
-                                    .frame(width: 38, height: 38)
-                                Image(systemName: draft.category.icon)
-                                    .foregroundColor(draft.category.color)
-                                    .font(.system(size: 16, weight: .medium))
-                            }
-                        }
-
-                        // Note + date — flexible middle
-                        VStack(alignment: .leading, spacing: 2) {
-                            TextField("Note...", text: $draft.note)
-                                .textFieldStyle(.plain)
-                                .foregroundColor(theme.textPrimary)
-
-                            DatePicker(
-                                "",
-                                selection: Binding(
-                                    get: { draft.date ?? date },
-                                    set: { draft.date = $0 }
-                                ),
-                                displayedComponents: .date
-                            )
-                            .labelsHidden()
-                            .datePickerStyle(.compact)
-                            .scaleEffect(0.85, anchor: .leading)
-                            .opacity(draft.date == nil ? 0.5 : 1)
-                        }
-
-                        // Amount Field — fixed right
-                        TextField("0", text: $draft.amount)
-                            .textFieldStyle(.plain)
-                            .keyboardType(.decimalPad)
-                            .focused($focusedField, equals: .subAmount(draft.id))
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 70)
-                            .font(.body.monospacedDigit())
-                            .foregroundColor(theme.textPrimary)
-                            .onChange(of: draft.amount) { _ in
-                                handleDraftChange()
-                            }
-
-                        // Delete Button
-                        Button(action: { deleteDraft(id: draft.id) }) {
-                            Image(systemName: "minus.circle.fill")
-                                .foregroundColor(.red.opacity(0.8))
-                                .font(.title3)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-
-                    if draft.id != draftSubTransactions.last?.id {
-                        Divider().padding(.leading)
-                    }
-                }
-                
-                // Validation Error
-                if let error = subTransactionError {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundColor(.red)
-                        .padding(.horizontal)
-                        .padding(.bottom, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            .background(theme.cardBackground)
-            .cornerRadius(16)
-            .padding(.horizontal) // Matches prior styling
-            .padding(.bottom)
+    /// Amount type size: shrinks as the typed value grows so it always fits the card.
+    static func amountFontSize(for text: String) -> CGFloat {
+        switch text.count {
+        case ..<7: return 56
+        case 7..<10: return 44
+        default: return 34
         }
     }
-    
-    // ... logic helpers
-    
+
+    private var title: String {
+        if transactionToEdit != nil { return "Edit transaction" }
+        return slipData != nil ? "Review slip" : "New transaction"
+    }
+
+    var body: some View {
+        ZStack {
+            theme.bg.ignoresSafeArea()
+
+            NavigationStack {
+                ScrollView {
+                    VStack(spacing: 14) {
+                        header
+                        PillSegmented(selection: $type, options: [(.expense, "Expense"), (.income, "Income"), (.transfer, "Transfer")])
+                        amountCard
+                        if type != .transfer {
+                            categorySection.liftTransition()
+                        }
+                        noteSection
+                        if type == .expense {
+                            Group {
+                                whoseMoneySection
+                                subTransactionsSection
+                                flagsSection
+                            }
+                            .liftTransition()
+                        }
+                        if loadedImage != nil || transactionToEdit?.imagePath != nil {
+                            slipImageSection
+                        }
+                        moreDetailsSection
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 14)
+                    .padding(.bottom, 110)
+                    // Annual (recurs yearly) and one-off (never recurs) contradict each other
+                    .onChange(of: isAnnual) { _, on in if on { withMotion { isOneOff = false } } }
+                    .onChange(of: isOneOff) { _, on in if on { withMotion { isAnnual = false } } }
+                    .onChange(of: type) { _, newType in
+                        if newType != .expense {
+                            isAnnual = false
+                            isOneOff = false
+                            reimbursement = nil
+                            isReimbursed = false
+                        }
+                    }
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .background(theme.bg)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    // While typing, the keyboard bar carries Save; the floating button steps aside so it
+                    // doesn't ride up on the keyboard and cover the field being edited.
+                    if focusedField == nil {
+                        IslandButton(transactionToEdit == nil && slipData == nil ? "Save transaction" : "Save", systemImage: "checkmark") {
+                            saveTransaction()
+                        }
+                        .disabled(Double(amount) == nil)
+                        .opacity(Double(amount) == nil ? 0.5 : 1)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                        .reducibleTransition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .motion(Motion.snappy, value: focusedField == nil)
+                .toolbar(.hidden, for: .navigationBar)
+                .toolbar {
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Button("Done") { focusedField = nil }
+                        Spacer()
+                        Button("Save") { saveTransaction() }
+                            .fontWeight(.bold)
+                            .disabled(Double(amount) == nil)
+                    }
+                }
+            }
+            .onAppear {
+                if let transaction = transactionToEdit {
+                    populateFromTransaction(transaction)
+                    loadImage(from: transaction.imagePath)
+                } else {
+                    populateFromSlipData()
+                }
+            }
+            .smoothSheet(isPresented: $showDatePicker, source: "date", in: ns, detents: [.height(520)]) {
+                datePickerSheet
+            }
+            .smoothSheet(isPresented: $showSubTextInput, source: "paste", in: ns) {
+                pasteSheet
+            }
+
+            // Overlay in the SAME hierarchy (smooth matchedGeometryEffect)
+            if isShowSlip {
+                fullScreenSlipOverlay
+                    .transition(.opacity)
+                    .zIndex(999)
+            }
+        }
+    }
+
+    // MARK: - Sections
+
+    private var header: some View {
+        HStack {
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(theme.ink)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(theme.core))
+                    .overlay(Circle().strokeBorder(theme.ring, lineWidth: 1))
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityLabel("Cancel")
+            Spacer()
+            Text(title).font(.jakarta(16, .bold)).foregroundStyle(theme.ink)
+            Spacer()
+            Color.clear.frame(width: 44, height: 44)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var amountCard: some View {
+        BezelCard(padding: 20) {
+            VStack(spacing: 10) {
+                Eyebrow("Amount")
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text("฿").font(.jakarta(34, .bold)).foregroundStyle(theme.muted)
+                    TextField("0", text: $amount)
+                        .keyboardType(.decimalPad)
+                        .font(.jakarta(Self.amountFontSize(for: amount), .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(type == .income ? theme.income : theme.ink)
+                        .fixedSize()
+                        .focused($focusedField, equals: .amount)
+                        .accessibilityLabel("Amount in baht")
+                }
+                .frame(maxWidth: .infinity)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .motion(Motion.snappy, value: Self.amountFontSize(for: amount))
+                HStack(spacing: 6) {
+                    Button { showDatePicker = true } label: {
+                        Label(dateFormatted, systemImage: "calendar")
+                            .font(.jakarta(13, .medium))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 34)
+                            .foregroundStyle(theme.ink)
+                            .background(Capsule().fill(theme.pillBg))
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableStyle())
+                    .matchedTransitionSource(id: "date", in: ns)
+                    Menu {
+                        Picker("Bank", selection: $selectedBank) {
+                            ForEach(Bank.allCases) { bank in Text(bank.rawValue).tag(bank) }
+                        }
+                    } label: {
+                        Label(selectedBank == .unknown ? "Bank" : selectedBank.rawValue, systemImage: "building.columns")
+                            .font(.jakarta(13, .medium))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 34)
+                            .foregroundStyle(theme.ink)
+                            .background(Capsule().fill(theme.pillBg))
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    // MARK: Category
+
+    private struct CategoryTile: Identifiable {
+        let id: String
+        let name: String
+        let icon: String
+        let hex: String
+        let selected: Bool
+        let select: () -> Void
+    }
+
+    private var categoryTiles: [CategoryTile] {
+        if type == .income {
+            return IncomeCategory.allCases.map { c in
+                CategoryTile(id: "i\(c.rawValue)", name: c.displayName, icon: c.icon, hex: c.hex,
+                             selected: selectedIncomeCategory == c) { selectedIncomeCategory = c }
+            }
+        }
+        var cats = ExpenseCategory.allCases
+        if !isCategoryExpanded {
+            var visible = Array(cats.prefix(7))
+            if !visible.contains(selectedCategory) { visible[6] = selectedCategory }
+            cats = visible
+        }
+        return cats.map { c in
+            CategoryTile(id: "e\(c.rawValue)", name: c.displayName, icon: c.icon, hex: c.hex,
+                         selected: selectedCategory == c) { selectedCategory = c }
+        }
+    }
+
+    private var categorySection: some View {
+        BezelShell(title: "Category") {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 10) {
+                ForEach(Array(categoryTiles.enumerated()), id: \.element.id) { index, tile in
+                    Button {
+                        withMotion(Motion.snappy) { tile.select() }
+                    } label: {
+                        VStack(spacing: 6) {
+                            CategoryIcon(systemImage: tile.icon, hex: tile.hex, size: 48, selected: tile.selected)
+                                .padding(.top, 5)
+                            Text(tile.name)
+                                .font(.jakarta(11, .semibold))
+                                .foregroundStyle(theme.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityLabel(tile.name)
+                    .accessibilityAddTraits(tile.selected ? .isSelected : [])
+                    .liftTransition(delay: Double(index) * 0.02)
+                }
+                if type == .expense {
+                    Button {
+                        withMotion { isCategoryExpanded.toggle() }
+                    } label: {
+                        VStack(spacing: 6) {
+                            ZStack {
+                                Circle().fill(theme.pillBg)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(theme.ink)
+                                    .rotationEffect(.degrees(isCategoryExpanded ? 180 : 0))
+                            }
+                            .frame(width: 48, height: 48)
+                            .padding(.top, 5)
+                            Text(isCategoryExpanded ? "Less" : "More")
+                                .font(.jakarta(11, .semibold))
+                                .foregroundStyle(theme.ink)
+                                .contentTransition(.opacity)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityLabel(isCategoryExpanded ? "Show fewer categories" : "Show all categories")
+                }
+            }
+            .padding(12)
+            .bezelCore()
+        }
+    }
+
+    private var noteSection: some View {
+        BezelShell(title: "Note") {
+            TextField("Add a description...", text: $description)
+                .font(.jakarta(16))
+                .foregroundStyle(theme.ink)
+                .focused($focusedField, equals: .description)
+                .padding(.horizontal, 16)
+                .frame(height: 50)
+                .bezelCore()
+        }
+    }
+
+    // MARK: Whose money
+
+    private var whoseMoneySection: some View {
+        let options: [(Transaction.ReimbursementKind?, String)] = [(nil, "จ่ายเอง")] + Transaction.ReimbursementKind.allCases.map { ($0, $0.label) }
+        return BezelShell(title: "เงินของใคร") {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    ForEach(options.indices, id: \.self) { i in
+                        let value = options[i].0
+                        let selected = value == reimbursement
+                        Button {
+                            withMotion(Motion.snappy) { reimbursement = value }
+                        } label: {
+                            Text(options[i].1)
+                                .font(.jakarta(13, .semibold))
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 44)
+                                .foregroundStyle(selected ? theme.bg : theme.ink)
+                                .background {
+                                    if selected {
+                                        Capsule().fill(theme.ink).matchedGeometryEffect(id: "whose", in: chips)
+                                    } else {
+                                        Capsule().fill(theme.pillBg)
+                                    }
+                                }
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                if let kind = reimbursement {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("ไม่นับเป็นรายจ่ายของคุณ และจะเตือนทุกวัน 20:00 จนกว่าจะติ๊ก")
+                            .font(.jakarta(13))
+                            .foregroundStyle(theme.muted)
+                            .padding(.top, 10)
+                        Toggle(isOn: $isReimbursed) {
+                            Text(kind == .claim ? "เบิกเงินแล้ว" : "ได้เงินคืนแล้ว")
+                                .font(.jakarta(14, .medium))
+                                .foregroundStyle(theme.ink)
+                        }
+                        .toggleStyle(PillSwitchStyle())
+                        .frame(minHeight: 44)
+                        .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
+                    }
+                    .liftTransition()
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .bezelCore()
+        }
+    }
+
+    // MARK: Split items
+
+    private var subTransactionsSection: some View {
+        let total = Double(amount) ?? 0
+        let used = draftSubTransactions.reduce(0.0) { $0 + (Double($1.amount) ?? 0) }
+        return BezelShell {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Split into items").font(.jakarta(13, .bold)).foregroundStyle(theme.ink)
+                    Spacer()
+                    Text("\(used.baht) of \(total.baht)")
+                        .font(.jakarta(13))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.muted)
+                        .rollingNumber(used)
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
+
+                VStack(spacing: 0) {
+                    ForEach($draftSubTransactions) { $draft in
+                        subRow($draft)
+                            .overlay(alignment: .bottom) { Rectangle().fill(theme.line).frame(height: 1) }
+                            .liftTransition()
+                    }
+
+                    if let error = subTransactionError {
+                        Text(error)
+                            .font(.jakarta(12, .medium))
+                            .foregroundStyle(theme.danger)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 8)
+                            .liftTransition()
+                    }
+
+                    HStack(spacing: 6) {
+                        if remainingAmount > 0 {
+                            Button(action: addRemainingAmount) {
+                                Text("Add remaining (\(remainingAmount.baht))")
+                                    .font(.jakarta(13, .bold))
+                                    .foregroundStyle(theme.accentText)
+                                    .padding(.horizontal, 12)
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .overlay(Capsule().strokeBorder(theme.accentText, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                            }
+                            .buttonStyle(PressableStyle())
+                            .liftTransition()
+                        }
+                        PillButton("Paste a list", systemImage: "doc.on.clipboard") { showSubTextInput = true }
+                            .matchedTransitionSource(id: "paste", in: ns)
+                    }
+                    .padding(.top, 12)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 4)
+                .padding(.bottom, 12)
+                .bezelCore()
+            }
+        }
+        .motion(Motion.spring, value: remainingAmount > 0)
+    }
+
+    private func subRow(_ draft: Binding<DraftSubTransaction>) -> some View {
+        HStack(spacing: 10) {
+            Menu {
+                ForEach(ExpenseCategory.allCases) { category in
+                    Button { withMotion(Motion.snappy) { draft.wrappedValue.category = category } } label: {
+                        Label(category.displayName, systemImage: category.icon)
+                    }
+                }
+            } label: {
+                CategoryIcon(systemImage: draft.wrappedValue.category.icon, hex: draft.wrappedValue.category.hex, size: 32)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Item category: \(draft.wrappedValue.category.displayName)")
+
+            VStack(alignment: .leading, spacing: 2) {
+                TextField("Note...", text: draft.note)
+                    .font(.jakarta(14, .medium))
+                    .foregroundStyle(theme.ink)
+                DatePicker(
+                    "",
+                    selection: Binding(
+                        get: { draft.wrappedValue.date ?? date },
+                        set: { draft.wrappedValue.date = $0 }
+                    ),
+                    displayedComponents: .date
+                )
+                .labelsHidden()
+                .datePickerStyle(.compact)
+                .scaleEffect(0.85, anchor: .leading)
+                .opacity(draft.wrappedValue.date == nil ? 0.5 : 1)
+            }
+
+            TextField("0", text: draft.amount)
+                .keyboardType(.decimalPad)
+                .focused($focusedField, equals: .subAmount(draft.wrappedValue.id))
+                .multilineTextAlignment(.trailing)
+                .frame(width: 70)
+                .font(.jakarta(14, .bold))
+                .monospacedDigit()
+                .foregroundStyle(theme.ink)
+                .onChange(of: draft.wrappedValue.amount) { handleDraftChange() }
+
+            Button { deleteDraft(id: draft.wrappedValue.id) } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(theme.danger)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(theme.pillBg))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityLabel("Remove item")
+        }
+        .padding(.vertical, 6)
+    }
+
+    // MARK: Flags
+
+    private var flagsSection: some View {
+        BezelShell {
+            VStack(spacing: 0) {
+                Toggle(isOn: $isAnnual) {
+                    flagLabel("Annual expense", "กระจายเป็น ÷12 ต่อเดือนใน Analytics")
+                }
+                .toggleStyle(PillSwitchStyle())
+                .padding(.vertical, 12)
+
+                if isAnnual, let amtValue = Double(amount), amtValue > 0 {
+                    Text("฿\(amtValue.formattedCurrency) จะแสดงเต็มจำนวนในเดือนที่จ่าย และนับเป็น ≈ ฿\(Int(amtValue / 12).formattedWithSeparator)/เดือน ใน Analytics")
+                        .font(.jakarta(12))
+                        .foregroundStyle(theme.accentText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 10)
+                        .liftTransition()
+                }
+
+                Toggle(isOn: $isOneOff) {
+                    flagLabel("One-off expense", "จ่ายครั้งเดียว ไม่ประจำ: ซ่อนได้ใน Analytics")
+                }
+                .toggleStyle(PillSwitchStyle())
+                .padding(.vertical, 12)
+                .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
+            }
+            .padding(.horizontal, 14)
+            .bezelCore()
+        }
+    }
+
+    private func flagLabel(_ title: String, _ caption: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.jakarta(14, .semibold)).foregroundStyle(theme.ink)
+            Text(caption).font(.jakarta(12)).foregroundStyle(theme.muted)
+        }
+    }
+
+    // MARK: Slip
+
+    private var slipImageSection: some View {
+        BezelShell {
+            HStack(spacing: 12) {
+                if let loadedImage {
+                    ZStack {
+                        if !isShowSlip {
+                            Image(uiImage: loadedImage)
+                                .resizable()
+                                .scaledToFill()
+                                .matchedGeometryEffect(id: "slipImage", in: smoothImage)
+                        }
+                    }
+                    .frame(width: 44, height: 60)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.ring, lineWidth: 1))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(selectedBank == .unknown ? "Slip" : "\(selectedBank.rawValue) slip")
+                            .font(.jakarta(14, .semibold))
+                            .foregroundStyle(theme.ink)
+                        if !refId.isEmpty {
+                            Text("Ref \(refId)").font(.jakarta(12)).monospacedDigit().foregroundStyle(theme.muted)
+                        }
+                    }
+                    Spacer()
+                    PillButton("View") { openSlip() }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 60)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .bezelCore()
+        }
+    }
+
+    // MARK: More details
+
+    private var moreDetailsSection: some View {
+        BezelShell {
+            VStack(spacing: 0) {
+                Button {
+                    withMotion { showMoreDetails.toggle() }
+                } label: {
+                    HStack {
+                        Text("More details").font(.jakarta(13, .bold)).foregroundStyle(theme.ink)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(theme.muted)
+                            .rotationEffect(.degrees(showMoreDetails ? 90 : 0))
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityValue(showMoreDetails ? "Expanded" : "Collapsed")
+
+                if showMoreDetails {
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("Bank").font(.jakarta(14, .medium)).foregroundStyle(theme.ink)
+                            Spacer()
+                            Picker("Bank", selection: $selectedBank) {
+                                ForEach(Bank.allCases) { bank in Text(bank.rawValue).tag(bank) }
+                            }
+                            .labelsHidden()
+                            .tint(theme.accentText)
+                        }
+                        .frame(minHeight: 50)
+                        detailField(title: "Sender", text: $sender, field: .sender)
+                        detailField(title: "Receiver", text: $receiver, field: .receiver)
+                        detailField(title: "Reference ID", text: $refId, field: .refId)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 4)
+                    .bezelCore()
+                    .liftTransition()
+                }
+            }
+        }
+    }
+
+    private func detailField(title: String, text: Binding<String>, field: Field) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.jakarta(12)).foregroundStyle(theme.muted)
+            TextField(title, text: text)
+                .font(.jakarta(15))
+                .foregroundStyle(theme.ink)
+                .focused($focusedField, equals: field)
+        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
+    }
+
+    // MARK: - Sheets
+
+    private var datePickerSheet: some View {
+        VStack(spacing: 12) {
+            DatePicker("Select date", selection: $date, displayedComponents: [.date, .hourAndMinute])
+                .datePickerStyle(.graphical)
+                .tint(theme.accent)
+                .padding(12)
+                .bezelCore()
+            PillButton("Done") { showDatePicker = false }
+        }
+        .padding(16)
+    }
+
+    private var pasteSheet: some View {
+        PasteListSheet(
+            text: $rawSubText,
+            isParsing: isParsingSubText,
+            error: subTextParseError,
+            onCancel: {
+                subTextParseError = nil
+                showSubTextInput = false
+            },
+            onRead: parseSubText
+        )
+    }
+
+    // MARK: - Fullscreen Overlay (same hierarchy)
+
+    private var fullScreenSlipOverlay: some View {
+        Group {
+            if let loadedImage = loadedImage {
+                ZStack {
+                    Color.black.opacity(0.9)
+                        .ignoresSafeArea()
+                        .onTapGesture { closeSlip() }
+
+                    // Phase 1 (smooth): matchedGeometryEffect with a pure SwiftUI Image
+                    // Phase 2 (functional): swap to ZoomableScrollView after animation settles
+                    if showZoom {
+                        ZoomableScrollView {
+                            Image(uiImage: loadedImage)
+                                .resizable()
+                                .scaledToFit()
+                        }
+                        .padding()
+                    } else {
+                        Image(uiImage: loadedImage)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .matchedGeometryEffect(id: "slipImage", in: smoothImage)
+                            .padding()
+                    }
+
+                    VStack {
+                        HStack {
+                            Spacer()
+                            Button(action: { closeSlip() }) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 44, height: 44)
+                                    .background(Circle().fill(.ultraThinMaterial))
+                                    .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 1))
+                            }
+                            .buttonStyle(PressableStyle())
+                            .accessibilityLabel("Close slip")
+                            .padding(16)
+                        }
+                        Spacer()
+                        Text("Pinch to zoom")
+                            .font(.jakarta(13))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 10)
+                            .background(Capsule().fill(.white.opacity(0.1)))
+                            .padding(.bottom, 32)
+                    }
+                }
+            }
+        }
+    }
+
+    private func openSlip() {
+        focusedField = nil
+        // Reduce Motion: show the zoomable view straight away so nothing flies out of the thumbnail; it just fades in.
+        showZoom = reduceMotion
+        withMotion { isShowSlip = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            if isShowSlip { showZoom = true }
+        }
+    }
+
+    private func closeSlip() {
+        if !reduceMotion { showZoom = false }
+        withMotion { isShowSlip = false }
+    }
+
+    // MARK: - Logic
+
     private var remainingAmount: Double {
         let total = Double(amount) ?? 0.0
         let currentUsed = draftSubTransactions.reduce(0.0) { $0 + (Double($1.amount) ?? 0.0) }
@@ -206,95 +780,100 @@ struct AddTransactionView: View {
     }
 
     private func handleDraftChange() {
-        // Clear error
-        subTransactionError = nil
-        
-        let mainTotal = Double(amount) ?? 0.0
-        let currentUsed = draftSubTransactions.reduce(0.0) { $0 + (Double($1.amount) ?? 0.0) }
-        
-        // 1. Cleanup: If we meet or exceed total, remove trailing empty row
-        if currentUsed >= mainTotal {
-             if let last = draftSubTransactions.last, last.amount.isEmpty {
-                 draftSubTransactions.removeLast()
-             }
-        }
-        
-        // 2. Append: If we have room, and the last row is Valid/Filled, append new
-        if currentUsed < mainTotal {
-             if let last = draftSubTransactions.last, let val = Double(last.amount), val > 0 {
-                  // Only append if last is not empty (already satisfied by val > 0)
-                  draftSubTransactions.append(DraftSubTransaction())
-             }
-        }
-        
-        // Error check
-        if currentUsed > mainTotal {
-             subTransactionError = "Exceeds total amount"
+        withMotion {
+            // Clear error
+            subTransactionError = nil
+
+            let mainTotal = Double(amount) ?? 0.0
+            let currentUsed = draftSubTransactions.reduce(0.0) { $0 + (Double($1.amount) ?? 0.0) }
+
+            // 1. Cleanup: If we meet or exceed total, remove trailing empty row
+            if currentUsed >= mainTotal {
+                if let last = draftSubTransactions.last, last.amount.isEmpty {
+                    draftSubTransactions.removeLast()
+                }
+            }
+
+            // 2. Append: If we have room, and the last row is Valid/Filled, append new
+            if currentUsed < mainTotal {
+                if let last = draftSubTransactions.last, let val = Double(last.amount), val > 0 {
+                    draftSubTransactions.append(DraftSubTransaction())
+                }
+            }
+
+            if currentUsed > mainTotal {
+                subTransactionError = "Exceeds total amount"
+            }
         }
     }
-    
+
     private func addRemainingAmount() {
         let remainder = remainingAmount
         if remainder <= 0 { return }
-        
-        // If last row is empty, fill it. Else append.
-        if let idx = draftSubTransactions.indices.last, draftSubTransactions[idx].amount.isEmpty {
-            draftSubTransactions[idx].amount = String(remainder)
-        } else {
-            draftSubTransactions.append(DraftSubTransaction(amount: String(remainder)))
+
+        withMotion {
+            // If last row is empty, fill it. Else append.
+            if let idx = draftSubTransactions.indices.last, draftSubTransactions[idx].amount.isEmpty {
+                draftSubTransactions[idx].amount = String(remainder)
+            } else {
+                draftSubTransactions.append(DraftSubTransaction(amount: String(remainder)))
+            }
         }
     }
-    
+
     private func deleteDraft(id: UUID) {
-        if let index = draftSubTransactions.firstIndex(where: { $0.id == id }) {
-            draftSubTransactions.remove(at: index)
-        }
-        // Ensure at least one empty row if list becomes empty?
-        if draftSubTransactions.isEmpty {
-            draftSubTransactions.append(DraftSubTransaction())
+        withMotion {
+            if let index = draftSubTransactions.firstIndex(where: { $0.id == id }) {
+                draftSubTransactions.remove(at: index)
+            }
+            if draftSubTransactions.isEmpty {
+                draftSubTransactions.append(DraftSubTransaction())
+            }
         }
     }
 
     private func parseSubText() {
-        isParsingSubText = true
-        subTextParseError = nil
+        withMotion {
+            isParsingSubText = true
+            subTextParseError = nil
+        }
         let text = rawSubText.trimmingCharacters(in: .whitespacesAndNewlines)
 
         Task {
             do {
                 let results = try await extractionService.parseSubTransactionsText(text)
                 await MainActor.run {
-                    isParsingSubText = false
+                    withMotion { isParsingSubText = false }
                     guard !results.isEmpty else {
-                        subTextParseError = "Could not parse any sub-transactions."
+                        withMotion { subTextParseError = "Could not parse any sub-transactions." }
                         return
                     }
                     let total = results.reduce(0.0) { $0 + $1.amount }
                     if (Double(amount) ?? 0) == 0 {
                         amount = total == total.rounded(.towardZero) ? String(Int(total)) : String(total)
                     }
-                    draftSubTransactions = results.map {
-                        let amtStr = $0.amount == $0.amount.rounded(.towardZero) ? String(Int($0.amount)) : String($0.amount)
-                        return DraftSubTransaction(amount: amtStr, category: $0.category, note: $0.note, date: $0.date)
+                    withMotion {
+                        draftSubTransactions = results.map {
+                            let amtStr = $0.amount == $0.amount.rounded(.towardZero) ? String(Int($0.amount)) : String($0.amount)
+                            return DraftSubTransaction(amount: amtStr, category: $0.category, note: $0.note, date: $0.date)
+                        }
                     }
                     handleDraftChange()
                     showSubTextInput = false
                 }
             } catch {
                 await MainActor.run {
-                    isParsingSubText = false
-                    subTextParseError = error.localizedDescription
+                    withMotion {
+                        isParsingSubText = false
+                        subTextParseError = error.localizedDescription
+                    }
                 }
             }
         }
     }
 
-    // ... update populate and save logic ...
-    
     private func populateFromTransaction(_ transaction: Transaction) {
-        // ... previous basic fields ...
         amount = String(transaction.amount) // Need this first for total check
-        // ... (copy lines 639-648)
         description = transaction.description
         date = transaction.date
         type = transaction.type
@@ -318,45 +897,43 @@ struct AddTransactionView: View {
                 draftSubTransactions.append(DraftSubTransaction())
             }
         } else {
-             // If manual amount set but no subs, add one empty. 
-             // Logic: If opening "New", amount is "" -> append one.
-             // If opening "Edit" with amount 100 but no subs -> append one.
-             draftSubTransactions = [DraftSubTransaction()]
+            draftSubTransactions = [DraftSubTransaction()]
         }
     }
-    
+
     private func saveTransaction() {
         guard let amountValue = Double(amount) else { return }
-        
+
         // Convert drafts to SubTransactions
         let finalSubs: [SubTransaction]? = {
-             let valid = draftSubTransactions.compactMap { draft -> SubTransaction? in
-                 guard let val = Double(draft.amount), val > 0 else { return nil }
-                 return SubTransaction(amount: val, categoryId: draft.category, note: draft.note, date: draft.date)
-             }
-             return valid.isEmpty ? nil : valid
+            let valid = draftSubTransactions.compactMap { draft -> SubTransaction? in
+                guard let val = Double(draft.amount), val > 0 else { return nil }
+                return SubTransaction(amount: val, categoryId: draft.category, note: draft.note, date: draft.date)
+            }
+            return valid.isEmpty ? nil : valid
         }()
 
-        if var transaction = transactionToEdit {
-            transaction.amount = amountValue
-            transaction.description = description.isEmpty ? (type == .income ? "Income" : (type == .expense ? "Expense" : "Transfer")) : description
-            transaction.date = date
-            transaction.type = type
-            transaction.sender = sender.isEmpty ? nil : sender
-            transaction.receiver = receiver.isEmpty ? nil : receiver
-            transaction.categoryId = type == .expense ? selectedCategory : nil
-            transaction.incomeCategoryId = type == .income ? selectedIncomeCategory : nil
-            transaction.bank = selectedBank == .unknown ? nil : selectedBank
-            transaction.refId = refId.isEmpty ? nil : refId
-            transaction.subTransactions = finalSubs
-            transaction.isAnnual = type == .expense ? isAnnual : false
-            transaction.isOneOff = type == .expense ? isOneOff : false
-            transaction.reimbursement = type == .expense ? reimbursement : nil
-            transaction.isReimbursed = type == .expense && reimbursement != nil && isReimbursed
-
-            transactionStore.updateTransaction(transaction)
+        let isEdit = transactionToEdit != nil
+        let transaction: Transaction
+        if var edited = transactionToEdit {
+            edited.amount = amountValue
+            edited.description = description.isEmpty ? (type == .income ? "Income" : (type == .expense ? "Expense" : "Transfer")) : description
+            edited.date = date
+            edited.type = type
+            edited.sender = sender.isEmpty ? nil : sender
+            edited.receiver = receiver.isEmpty ? nil : receiver
+            edited.categoryId = type == .expense ? selectedCategory : nil
+            edited.incomeCategoryId = type == .income ? selectedIncomeCategory : nil
+            edited.bank = selectedBank == .unknown ? nil : selectedBank
+            edited.refId = refId.isEmpty ? nil : refId
+            edited.subTransactions = finalSubs
+            edited.isAnnual = type == .expense ? isAnnual : false
+            edited.isOneOff = type == .expense ? isOneOff : false
+            edited.reimbursement = type == .expense ? reimbursement : nil
+            edited.isReimbursed = type == .expense && reimbursement != nil && isReimbursed
+            transaction = edited
         } else {
-            let transaction = Transaction(
+            transaction = Transaction(
                 refId: refId.isEmpty ? nil : refId,
                 amount: amountValue,
                 description: description.isEmpty ? (type == .income ? "Income" : (type == .expense ? "Expense" : "Transfer")) : description,
@@ -375,588 +952,20 @@ struct AddTransactionView: View {
                 reimbursement: type == .expense ? reimbursement : nil,
                 isReimbursed: type == .expense && reimbursement != nil && isReimbursed
             )
-            transactionStore.addTransaction(transaction)
         }
 
+        // Dismiss first so the sheet zooms back, then let the row animate into the list behind it.
         dismiss()
-    }
-
-    init(slipData: SlipData? = nil, transactionToEdit: Transaction? = nil) {
-        self.slipData = slipData
-        self.transactionToEdit = transactionToEdit
-    }
-
-    var body: some View {
-        ZStack {
-            theme.background
-                .ignoresSafeArea()
-
-            NavigationView {
-                ScrollView {
-                    VStack(spacing: 24) {
-                        // MARK: - Type & Amount
-
-                        VStack(spacing: 20) {
-                            Picker("Type", selection: $type) {
-                                Text("Expense").tag(TransactionType.expense)
-                                Text("Income").tag(TransactionType.income)
-                                Text("Transfer").tag(TransactionType.transfer)
-                            }
-                            .pickerStyle(SegmentedPickerStyle())
-
-                            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                                Text("฿")
-                                    .font(.system(size: 32, weight: .bold))
-                                    .foregroundColor(.secondary)
-
-                                TextField("0", text: $amount)
-                                    .keyboardType(.decimalPad)
-                                    .font(.system(size: 64, weight: .bold))
-                                    .multilineTextAlignment(.center)
-                                    .focused($focusedField, equals: .amount)
-                                    .minimumScaleFactor(0.5)
-                            }
-                            .padding(.vertical, 8)
-
-                            // Date Row
-                            Button(action: { showDatePicker = true }) {
-                                HStack {
-                                    Image(systemName: "calendar")
-                                        .foregroundColor(theme.primary)
-                                    Text(dateFormatted)
-                                        .foregroundColor(theme.textPrimary)
-                                        .fontWeight(.medium)
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption)
-                                        .foregroundColor(theme.textSecondary)
-                                }
-                                .padding()
-                                .background(theme.cardBackground.opacity(0.7))
-                                .cornerRadius(10)
-                            }
-                        }
-                        .padding()
-                        .background(theme.cardBackground)
-                        .cornerRadius(20)
-                        .padding(.horizontal)
-                        .shadow(color: theme.textPrimary.opacity(0.05), radius: 5, x: 0, y: 2)
-
-                        // MARK: - Category
-
-                        if type != .transfer {
-                            VStack(alignment: .leading, spacing: 12) {
-                                HStack {
-                                    Text("Category")
-                                        .font(.headline)
-                                        .foregroundColor(theme.textSecondary)
-                                    Spacer()
-                                    Button(action: {
-                                        withAnimation(.spring()) {
-                                            isCategoryExpanded.toggle()
-                                        }
-                                    }) {
-                                        Image(systemName: isCategoryExpanded ? "chevron.up" : "chevron.down")
-                                            .font(.caption)
-                                            .foregroundColor(theme.primary)
-                                            .padding(8)
-                                            .background(theme.cardBackground.opacity(0.7))
-                                            .clipShape(Circle())
-                                    }
-                                }
-                                .padding(.horizontal)
-
-                                if type == .expense {
-                                    if isCategoryExpanded {
-                                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 70))], spacing: 8) {
-                                            ForEach(ExpenseCategory.allCases) { category in
-                                                categoryButton(
-                                                    icon: category.icon,
-                                                    color: category.color,
-                                                    name: category.displayName,
-                                                    isSelected: selectedCategory == category
-                                                ) {
-                                                    selectedCategory = category
-                                                }
-                                            }
-                                        }
-                                        .padding()
-                                        .background(theme.cardBackground)
-                                        .cornerRadius(20)
-                                        .padding(.horizontal)
-                                    } else {
-                                        ScrollView(.horizontal, showsIndicators: false) {
-                                            HStack(spacing: 16) {
-                                                ForEach(ExpenseCategory.allCases) { category in
-                                                    categoryButton(
-                                                        icon: category.icon,
-                                                        color: category.color,
-                                                        name: category.displayName,
-                                                        isSelected: selectedCategory == category
-                                                    ) {
-                                                        selectedCategory = category
-                                                    }
-                                                }
-                                            }
-                                            .padding()
-                                        }
-                                        .background(theme.cardBackground)
-                                        .cornerRadius(20)
-                                        .padding(.horizontal)
-                                    }
-                                } else {
-                                    if isCategoryExpanded {
-                                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 70))], spacing: 8) {
-                                            ForEach(IncomeCategory.allCases) { category in
-                                                categoryButton(
-                                                    icon: category.icon,
-                                                    color: category.color,
-                                                    name: category.displayName,
-                                                    isSelected: selectedIncomeCategory == category
-                                                ) {
-                                                    selectedIncomeCategory = category
-                                                }
-                                            }
-                                        }
-                                        .padding()
-                                        .background(theme.cardBackground)
-                                        .cornerRadius(20)
-                                        .padding(.horizontal)
-                                    } else {
-                                        ScrollView(.horizontal, showsIndicators: false) {
-                                            HStack(spacing: 16) {
-                                                ForEach(IncomeCategory.allCases) { category in
-                                                    categoryButton(
-                                                        icon: category.icon,
-                                                        color: category.color,
-                                                        name: category.displayName,
-                                                        isSelected: selectedIncomeCategory == category
-                                                    ) {
-                                                        selectedIncomeCategory = category
-                                                    }
-                                                }
-                                            }
-                                            .padding()
-                                        }
-                                        .background(theme.cardBackground)
-                                        .cornerRadius(20)
-                                        .padding(.horizontal)
-                                    }
-                                }
-                            }
-                        }
-
-                        // MARK: - Note
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Note")
-                                .font(.headline)
-                                .foregroundColor(theme.textSecondary)
-                                .padding(.horizontal)
-
-                            HStack {
-                                Image(systemName: "square.and.pencil")
-                                    .foregroundColor(theme.textSecondary)
-                                TextField("Add a description...", text: $description)
-                                    .focused($focusedField, equals: .description)
-                            }
-                            .padding()
-                            .background(theme.cardBackground)
-                            .cornerRadius(16)
-                            .padding(.horizontal)
-                        }
-
-                        // MARK: - Sub Transactions (Expense Only)
-
-                        if type == .expense {
-                            subTransactionsSection
-
-                            // MARK: - Annual Expense Toggle
-                            VStack(spacing: 8) {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Annual Expense")
-                                            .font(.subheadline)
-                                            .fontWeight(.medium)
-                                            .foregroundColor(theme.textPrimary)
-                                        Text("กระจายเป็น ÷12 ต่อเดือนใน Analytics")
-                                            .font(.caption)
-                                            .foregroundColor(theme.textSecondary)
-                                    }
-                                    Spacer()
-                                    Toggle("", isOn: $isAnnual)
-                                        .labelsHidden()
-                                        .tint(theme.accent)
-                                }
-                                .padding()
-                                .background(theme.cardBackground)
-                                .cornerRadius(16)
-
-                                if isAnnual, let amtValue = Double(amount), amtValue > 0 {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "calendar.badge.clock")
-                                            .font(.caption)
-                                        Text("฿\(amtValue.formattedCurrency) จะแสดงเต็มจำนวนในเดือนที่จ่าย และนับเป็น ≈ ฿\(Int(amtValue / 12).formattedWithSeparator)/เดือน ใน Analytics")
-                                            .font(.caption)
-                                    }
-                                    .foregroundColor(theme.accent)
-                                    .padding(.horizontal, 4)
-                                }
-                            }
-                            .padding(.horizontal)
-
-                            // MARK: - One-off Expense Toggle
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("One-off Expense")
-                                        .font(.subheadline)
-                                        .fontWeight(.medium)
-                                        .foregroundColor(theme.textPrimary)
-                                    Text("จ่ายครั้งเดียว ไม่ประจำ: ซ่อนได้ใน Analytics")
-                                        .font(.caption)
-                                        .foregroundColor(theme.textSecondary)
-                                }
-                                Spacer()
-                                Toggle("", isOn: $isOneOff)
-                                    .labelsHidden()
-                                    .tint(theme.accent)
-                            }
-                            .padding()
-                            .background(theme.cardBackground)
-                            .cornerRadius(16)
-                            .padding(.horizontal)
-
-                            // MARK: - Reimbursable / Lent
-                            VStack(alignment: .leading, spacing: 12) {
-                                Picker("เงินของใคร", selection: $reimbursement) {
-                                    Text("จ่ายเอง").tag(Transaction.ReimbursementKind?.none)
-                                    ForEach(Transaction.ReimbursementKind.allCases, id: \.self) { kind in
-                                        Text(kind.label).tag(Optional(kind))
-                                    }
-                                }
-                                .pickerStyle(.segmented)
-
-                                if let kind = reimbursement {
-                                    Toggle(isOn: $isReimbursed) {
-                                        Text(kind == .claim ? "เบิกเงินแล้ว" : "ได้เงินคืนแล้ว")
-                                            .font(.subheadline)
-                                            .fontWeight(.medium)
-                                            .foregroundColor(theme.textPrimary)
-                                    }
-                                    .tint(theme.accent)
-                                    Text("ไม่นับเป็นรายจ่ายของคุณ และจะเตือนทุกวัน 20:00 จนกว่าจะติ๊ก")
-                                        .font(.caption)
-                                        .foregroundColor(theme.textSecondary)
-                                }
-                            }
-                            .padding()
-                            .background(theme.cardBackground)
-                            .cornerRadius(16)
-                            .padding(.horizontal)
-                        }
-
-                        // MARK: - Slip Image
-
-                        if loadedImage != nil || transactionToEdit?.imagePath != nil {
-                            slipImageSection
-                                .padding(.horizontal)
-                        }
-
-                        // MARK: - More Details (Bank, etc)
-
-                        DisclosureGroup(
-                            isExpanded: $showMoreDetails,
-                            content: {
-                                VStack(spacing: 16) {
-                                    Divider()
-
-                                    HStack {
-                                        Text("Bank")
-                                        Spacer()
-                                        Picker("Bank", selection: $selectedBank) {
-                                            ForEach(Bank.allCases) { bank in
-                                                Text(bank.rawValue).tag(bank)
-                                            }
-                                        }
-                                        .labelsHidden()
-                                    }
-
-                                    customTextField(title: "Sender", text: $sender, field: .sender)
-                                    customTextField(title: "Receiver", text: $receiver, field: .receiver)
-                                    customTextField(title: "Reference ID", text: $refId, field: .refId)
-                                }
-                                .padding(.top, 8)
-                            },
-                            label: {
-                                Text("More Details")
-                                    .font(.headline)
-                                    .foregroundColor(theme.textPrimary)
-                            }
-                        )
-                        .padding()
-                        .background(theme.cardBackground)
-                        .cornerRadius(16)
-                        .padding(.horizontal)
-
-                        // Bottom Spacer
-                        Spacer(minLength: 50)
-                    }
-                    // Annual (recurs yearly) and one-off (never recurs) contradict each other
-                    .onChange(of: isAnnual) { _, on in if on { isOneOff = false } }
-                    .onChange(of: isOneOff) { _, on in if on { isAnnual = false } }
-                    .onChange(of: type) { _, newType in
-                        if newType != .expense {
-                            isAnnual = false
-                            isOneOff = false
-                            reimbursement = nil
-                            isReimbursed = false
-                        }
-                    }
-                }
-                .background(theme.background)
-                .navigationTitle(transactionToEdit == nil ? "New Transaction" : "Edit Transaction")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Button("Cancel") { dismiss() }
-                    }
-
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(transactionToEdit == nil ? "Add" : "Save") {
-                            saveTransaction()
-                        }
-                        .disabled(amount.isEmpty)
-                        .fontWeight(.bold)
-                    }
-
-                    ToolbarItem(placement: .keyboard) {
-                        HStack {
-                            Spacer()
-                            Button("Done") { focusedField = nil }
-                        }
-                    }
-                }
+        let store = transactionStore
+        let feedback = feedback
+        let character = theme.character
+        afterSheetDismiss {
+            withMotion {
+                if isEdit { store.updateTransaction(transaction) } else { store.addTransaction(transaction) }
             }
-            .onAppear {
-                if let transaction = transactionToEdit {
-                    populateFromTransaction(transaction)
-                    loadImage(from: transaction.imagePath)
-                } else {
-                    populateFromSlipData()
-                }
-            }
-            .sheet(isPresented: $showDatePicker) {
-                if #available(iOS 16.4, *) {
-                    DatePicker("Select Date", selection: $date, displayedComponents: [.date, .hourAndMinute])
-                        .datePickerStyle(.graphical)
-                        .presentationDetents([.medium])
-                        .presentationDragIndicator(.visible)
-                        .padding()
-                } else {
-                    DatePicker("Select Date", selection: $date, displayedComponents: [.date, .hourAndMinute])
-                        .datePickerStyle(.graphical)
-                        .padding()
-                }
-            }
-
-            .sheet(isPresented: $showSubTextInput) {
-                    NavigationView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Paste lines in format: category\tplace\tamount")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                                .padding(.horizontal)
-
-                            TextEditor(text: $rawSubText)
-                                .font(.system(.body, design: .monospaced))
-                                .padding(8)
-                                .background(Color(.systemGray6))
-                                .cornerRadius(10)
-                                .padding(.horizontal)
-
-                            if let err = subTextParseError {
-                                Text(err)
-                                    .font(.caption)
-                                    .foregroundColor(.red)
-                                    .padding(.horizontal)
-                            }
-                        }
-                        .padding(.top)
-                        .navigationTitle("Auto-fill Sub Transactions")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Cancel") {
-                                    subTextParseError = nil
-                                    showSubTextInput = false
-                                }
-                            }
-                            ToolbarItem(placement: .confirmationAction) {
-                                if isParsingSubText {
-                                    ProgressView()
-                                } else {
-                                    Button("Parse with Gemini") {
-                                        parseSubText()
-                                    }
-                                    .disabled(rawSubText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                    .fontWeight(.bold)
-                                }
-                            }
-                        }
-                    }
-                }
-
-            // ✅ Overlay in the SAME hierarchy (smooth matchedGeometryEffect)
-            if isShowSlip {
-                fullScreenSlipOverlay
-                    .transition(.opacity)
-                    .zIndex(999)
-            }
-        }
-    }
-
-    // MARK: - Custom Views
-
-    private func categoryButton(icon: String, color: Color, name: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 8) {
-                ZStack {
-                    Circle()
-                        .fill(isSelected ? color : theme.cardBackground.opacity(0.7))
-                        .frame(width: 50, height: 50)
-
-                    Image(systemName: icon)
-                        .font(.system(size: 20))
-                        .foregroundColor(isSelected ? .white : color)
-                }
-
-                if isCategoryExpanded {
-                    Text(name)
-                        .font(.caption)
-                        .foregroundColor(isSelected ? theme.textPrimary : theme.textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-            }
-        }
-    }
-
-    private func customTextField(title: String, text: Binding<String>, field: Field) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption)
-                .foregroundColor(theme.textSecondary)
-            TextField(title, text: text)
-                .textFieldStyle(.plain)
-                .focused($focusedField, equals: field)
-                .padding(10)
-                .background(theme.cardBackground.opacity(0.7))
-                .cornerRadius(8)
-        }
-    }
-
-    // MARK: - Sections
-
-    private var slipImageSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Slip Image")
-                .font(.headline)
-                .foregroundColor(theme.textSecondary)
-
-            if let loadedImage = loadedImage {
-                if !isShowSlip {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 16)
-                            .fill(theme.cardBackground)
-                            .frame(height: 200)
-
-                        Image(uiImage: loadedImage)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxHeight: 180)
-                            .cornerRadius(12)
-                            .matchedGeometryEffect(id: "slipImage", in: smoothImage)
-                            .onTapGesture {
-                                focusedField = nil
-                                showZoom = false
-                                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                                    isShowSlip = true
-                                }
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                                    if isShowSlip { showZoom = true }
-                                }
-                            }
-                    }
-                } else {
-                    // Placeholder when image is in full screen mode to maintain layout
-                    RoundedRectangle(cornerRadius: 16)
-                        .fill(Color.clear)
-                        .frame(height: 200)
-                }
-            } else if transactionToEdit?.imagePath != nil {
-                HStack {
-                    Spacer()
-                    ProgressView()
-                    Spacer()
-                }
-                .frame(height: 200)
-                .background(theme.cardBackground)
-                .cornerRadius(16)
-            }
-        }
-    }
-
-
-
-    // MARK: - Fullscreen Overlay (same hierarchy)
-
-    private var fullScreenSlipOverlay: some View {
-        Group {
-            if let loadedImage = loadedImage {
-                ZStack {
-                    // simpler background during animation (less jank)
-                    Color.black.opacity(0.9)
-                        .ignoresSafeArea()
-                        .onTapGesture { closeSlip() }
-
-                    // Phase 1 (smooth): matchedGeometryEffect with a pure SwiftUI Image
-                    // Phase 2 (functional): swap to ZoomableScrollView after animation settles
-                    if showZoom {
-                        ZoomableScrollView {
-                            Image(uiImage: loadedImage)
-                                .resizable()
-                                .scaledToFit()
-                        }
-                        .padding()
-                    } else {
-                        Image(uiImage: loadedImage)
-                            .resizable()
-                            .scaledToFit()
-                            .matchedGeometryEffect(id: "slipImage", in: smoothImage)
-                            .padding()
-                    }
-
-                    VStack(spacing: 0) {
-                        HStack {
-                            Spacer()
-                            Button(action: { closeSlip() }) {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 28))
-                                    .foregroundColor(.white.opacity(0.9))
-                                    .padding(16)
-                            }
-                        }
-                        Spacer()
-                    }
-                }
-            }
-        }
-    }
-
-    private func closeSlip() {
-        showZoom = false
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-            isShowSlip = false
+            let parts = Calendar.current.dateComponents([.month, .year], from: transaction.date)
+            let month = store.getTransactions(byMonth: parts.month ?? 0, year: parts.year ?? 0)
+            feedback.react(FeedbackCenter.savedEvent(for: transaction, monthExpenses: month), character: character)
         }
     }
 
@@ -964,13 +973,9 @@ struct AddTransactionView: View {
 
     private var dateFormatted: String {
         let formatter = DateFormatter()
-        formatter.dateFormat = "EEE d MMM yy, HH:mm"
+        formatter.dateFormat = "EEE d MMM, HH:mm"
         return formatter.string(from: date)
     }
-
-
-
-
 
     private func populateFromSlipData() {
         guard let slipData = slipData else { return }
@@ -1004,12 +1009,10 @@ struct AddTransactionView: View {
             options: options
         ) { image, _ in
             DispatchQueue.main.async {
-                self.loadedImage = image
+                withMotion { self.loadedImage = image }
             }
         }
     }
-
-
 
     // MARK: - Zoomable ScrollView (UIKit)
 
@@ -1059,6 +1062,102 @@ struct AddTransactionView: View {
 
             func viewForZooming(in scrollView: UIScrollView) -> UIView? {
                 return scrollView.subviews.first
+            }
+        }
+    }
+}
+
+/// "Fill items from a list" sheet. Its own view so it owns its focus: @FocusState doesn't cross into a sheet.
+private struct PasteListSheet: View {
+    @EnvironmentObject var theme: ThemeManager
+    @Binding var text: String
+    let isParsing: Bool
+    let error: String?
+    let onCancel: () -> Void
+    let onRead: () -> Void
+    @FocusState private var focused: Bool
+
+    private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        // Full height + scroll so the field and its button stay reachable above the keyboard.
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Button(action: onCancel) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(theme.ink)
+                                .frame(width: 44, height: 44)
+                                .background(Circle().fill(theme.core))
+                                .overlay(Circle().strokeBorder(theme.ring, lineWidth: 1))
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityLabel("Cancel")
+                        Spacer()
+                        Text("Fill items from a list").font(.jakarta(16, .bold)).foregroundStyle(theme.ink)
+                        Spacer()
+                        Color.clear.frame(width: 44, height: 44)
+                    }
+
+                    BezelShell {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("One item per line: category, place, amount. Tabs from a spreadsheet work too.")
+                                .font(.jakarta(13))
+                                .foregroundStyle(theme.muted)
+                                .padding(.horizontal, 12)
+                                .padding(.top, 8)
+                                .padding(.bottom, 10)
+                            TextEditor(text: $text)
+                                .font(.system(.body, design: .monospaced))
+                                .scrollContentBackground(.hidden)
+                                .focused($focused)
+                                .frame(minHeight: 160)
+                                .padding(12)
+                                .bezelCore()
+                                .accessibilityLabel("List of items")
+                        }
+                    }
+
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.jakarta(13, .semibold))
+                            .foregroundStyle(theme.warnFg)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(Capsule().fill(theme.warnBg))
+                            .liftTransition()
+                    }
+
+                    IslandButton("Read with Gemini", systemImage: "sparkles", isBusy: isParsing) {
+                        focused = false
+                        onRead()
+                    }
+                    .disabled(isEmpty)
+                }
+                .padding(16)
+                .motion(Motion.spring, value: error)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(theme.bg)
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Button("Done") { focused = false }
+                    Spacer()
+                    Button("Read with Gemini") {
+                        focused = false
+                        onRead()
+                    }
+                    .fontWeight(.bold)
+                    .disabled(isParsing || isEmpty)
+                }
+            }
+            .task {
+                // Focus once the zoom-in has landed; focusing mid-transition is dropped.
+                try? await Task.sleep(for: .milliseconds(500))
+                focused = true
             }
         }
     }

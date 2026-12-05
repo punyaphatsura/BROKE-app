@@ -87,9 +87,10 @@ class HomeViewModel: ObservableObject {
             subTransactions: nil
         )
         
-        store.addTransaction(transaction)
-        
-        // Append to recent scans list (newest first)
-        recentScannedTransactions.insert(transaction, at: 0)
+        withMotion {
+            store.addTransaction(transaction)
+            // Append to recent scans list (newest first)
+            recentScannedTransactions.insert(transaction, at: 0)
+        }
     }
 }

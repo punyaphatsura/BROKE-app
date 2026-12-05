@@ -15,6 +15,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     // shortcut: debug provider on all devices because App Attest needs a paid Apple Developer account.
     // Each device logs "Firebase App Check debug token: '...'" on first launch; register it in Firebase console > App Check.
     // Upgrade to AppAttestProvider if this app is ever distributed.
+    FontRegistrar.registerAll()
     AppCheck.setAppCheckProviderFactory(AppCheckDebugProviderFactory())
     FirebaseApp.configure()
     return true
@@ -32,20 +33,26 @@ struct BROKEApp: App {
     @StateObject var transactionStore = TransactionStore()
     @StateObject var photoService = PhotoService()
     @StateObject var themeManager = ThemeManager()
+    @StateObject var feedback = FeedbackCenter()
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
 
     var body: some Scene {
         WindowGroup {
-            Group {
+            ZStack {
                 if hasCompletedOnboarding || transactionStore.hadDataAtLaunch {
                     ContentView()
+                        .reducibleTransition(.opacity.combined(with: .scale(scale: 0.98)))
                 } else {
                     WelcomeView { hasCompletedOnboarding = true }
+                        .transition(.opacity)
                 }
             }
+            .motion(Motion.gentle, value: hasCompletedOnboarding || transactionStore.hadDataAtLaunch)
+            .preferredColorScheme(themeManager.preferredColorScheme)
             .environmentObject(transactionStore)
             .environmentObject(photoService)
             .environmentObject(themeManager)
+            .environmentObject(feedback)
         }
     }
 }

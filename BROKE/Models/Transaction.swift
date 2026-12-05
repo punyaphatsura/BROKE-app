@@ -91,29 +91,31 @@ enum ExpenseCategory: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    var color: Color {
+    /// One colour per category: icon, tint, chart slice, legend dot, selected state.
+    var hex: String {
         switch self {
-        case .food: return .orange
-        case .transport: return .blue
-        case .shopping: return .pink
-        case .entertainment: return .purple
-        case .health: return .red
-        case .education: return .yellow
-        case .bills: return .gray
-        case .travel: return .cyan
-        case .investment: return .mint
-        case .gift: return .indigo
-        case .accommodation: return .brown
-        case .necessary: return Color(red: 0.55, green: 0.82, blue: 0.30)
-        case .tax: return Color(red: 0.80, green: 0.65, blue: 0.15)
-        case .insurance: return .teal
-        case .family: return .green
-        case .merit: return Color(red: 0.95, green: 0.70, blue: 0.20)
-        case .subscription: return Color(red: 0.40, green: 0.35, blue: 0.85)
-        case .others: return Color(red: 0.55, green: 0.55, blue: 0.75)
-        default: return .gray
+        case .food: return "FF7A1A"
+        case .transport: return "1F7BFF"
+        case .accommodation: return "0FA37F"
+        case .entertainment: return "A855F7"
+        case .shopping: return "E8459C"
+        case .health: return "F03E4F"
+        case .necessary: return "84CC16"
+        case .gift: return "5468FF"
+        case .investment: return "0EA5E9"
+        case .tax: return "B45309"
+        case .education: return "CA8A04"
+        case .travel: return "00A9C7"
+        case .insurance: return "0E7490"
+        case .bills: return "F5B700"
+        case .family: return "2FB24A"
+        case .merit: return "D4A017"
+        case .subscription: return "7A5CFF"
+        case .others: return "6B7A99"
         }
     }
+
+    var color: Color { Color(hex: hex) }
 }
 
 enum IncomeCategory: String, CaseIterable, Codable, Identifiable {
@@ -142,14 +144,16 @@ enum IncomeCategory: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    var color: Color {
+    var hex: String {
         switch self {
-        case .salary: return .green
-        case .investment: return .blue
-        case .gift: return .pink
-        case .other: return .gray
+        case .salary: return "10B26C"
+        case .investment: return "0EA5E9"
+        case .gift: return "5468FF"
+        case .other: return "6B7A99"
         }
     }
+
+    var color: Color { Color(hex: hex) }
 }
 
 // Bank enum is now defined in Core/Models/Bank.swift
