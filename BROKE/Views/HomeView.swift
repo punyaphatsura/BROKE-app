@@ -207,29 +207,18 @@ struct HomeView: View {
 
     private var characterHeader: some View {
         HStack(spacing: 12) {
-            if theme.hasMascot {
-                // The mascot handles its own tap so it can hop before reacting.
-                ZStack {
-                    Circle().fill(theme.core).overlay(Circle().strokeBorder(theme.ring, lineWidth: 1))
-                    MascotView(size: 38, mood: feedback.mood) {
-                        feedback.react(.tap(todayNet: todayNet), character: theme.character)
-                    }
-                    .accessibilityLabel("Tap the mascot")
-                }
-                .frame(width: 46, height: 46)
-            } else {
-                Button {
-                    feedback.react(.tap(todayNet: todayNet), character: theme.character)
-                } label: {
-                    Text(String(userName.first ?? "B").uppercased())
-                        .font(.jakarta(17, .bold))
-                        .foregroundStyle(theme.ink)
-                        .frame(width: 46, height: 46)
-                        .background(Circle().fill(theme.core).overlay(Circle().strokeBorder(theme.ring, lineWidth: 1)))
-                }
-                .buttonStyle(PressableStyle())
-                .accessibilityLabel("Today so far")
+            // Mascot themes: the mascot perches on the hero card instead (see heroBalanceCard).
+            Button {
+                feedback.react(.tap(todayNet: todayNet), character: theme.character)
+            } label: {
+                Text(String(userName.first ?? "B").uppercased())
+                    .font(.jakarta(17, .bold))
+                    .foregroundStyle(theme.ink)
+                    .frame(width: 46, height: 46)
+                    .background(Circle().fill(theme.core).overlay(Circle().strokeBorder(theme.ring, lineWidth: 1)))
             }
+            .buttonStyle(PressableStyle())
+            .accessibilityLabel("Today so far")
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(userName.isEmpty ? "Hi there" : userName)
@@ -320,6 +309,7 @@ struct HomeView: View {
                 }
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(ThemeTexture())
                 .bezelCore()
 
                 HStack(spacing: 5) {
@@ -328,6 +318,18 @@ struct HomeView: View {
                 }
             }
         }
+        .overlay(alignment: .topTrailing) {
+            if theme.hasMascot {
+                // Perched on the card's top edge; handles its own tap so it can hop before reacting.
+                MascotView(size: 64, mood: feedback.mood) {
+                    feedback.react(.tap(todayNet: todayNet), character: theme.character)
+                }
+                .accessibilityLabel("Tap the mascot")
+                .offset(x: -16, y: -40)
+                .reducibleTransition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
+            }
+        }
+        .padding(.top, theme.hasMascot ? 26 : 0)
     }
 
     private func statTile(_ label: String, value: Double, text: String, color: Color) -> some View {
@@ -427,7 +429,8 @@ struct HomeView: View {
     }
 
     private var emptyMonth: some View {
-        BezelCard(padding: 24) {
+        let voice = Voice.emptyMonth(theme.character, month: viewModel.monthYearString, isCurrent: viewModel.isCurrentMonthAndYear)
+        return BezelCard(padding: 24, textured: true) {
             VStack(spacing: 10) {
                 ZStack {
                     Circle().fill(theme.pillBg)
@@ -440,13 +443,11 @@ struct HomeView: View {
                     }
                 }
                 .frame(width: 64, height: 64)
-                Text("No transactions in \(viewModel.monthYearString)\(viewModel.isCurrentMonthAndYear ? " yet" : "")")
+                Text(voice.title)
                     .font(.jakarta(15, .bold))
                     .foregroundStyle(theme.ink)
                     .multilineTextAlignment(.center)
-                Text(viewModel.isCurrentMonthAndYear
-                     ? "Add one with +, or pull down to look for new slips."
-                     : "Nothing was recorded this month.")
+                Text(voice.body)
                     .font(.jakarta(13))
                     .foregroundStyle(theme.muted)
                     .multilineTextAlignment(.center)

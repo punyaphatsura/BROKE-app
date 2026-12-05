@@ -106,3 +106,22 @@ bare .easeInOut/.spring/.linear outside Motion  -> none
 - **Photo access denied or restricted.** The sheet explains it and offers Open Settings.
 - **Failed CSV import.** The progress message is cleared, so it no longer shows as a green success (test `failedImportClearsProgressMessage`).
 - **Zero totals** show as `฿0`, with no `+` or `−`.
+
+## Follow-up 2: running totals and mascot themes
+
+**Running-totals header (Home).** `withMotion` has no effect when state is set from `onScrollGeometryChange` or `onPreferenceChange`. The totals jumped instead of rolling, and the header popped in. Fixed by animating on the views: `.motion(value:)` on each total and on the date, and an always-present overlay that animates its opacity and offset. Checked with a simulator recording compared frame by frame against `main`.
+
+**Mascot themes:**
+
+- **Dark palettes.** Penguin is ice-tinted (`050A12` surfaces, `5CE1FF` accent, mint income). Dragon is ember-tinted (`0C0805` surfaces, gold accent). Before this, both reused Normal's surfaces (test `mascotDarkPalettesAreTintedNotNormal`).
+- **Mood reaction.** When the mood changes, the mascot reacts with its whole body (`MascotReaction`):
+  - hop and stretch for happy, alert and celebrate
+  - spin for celebrate
+  - a sideways shake for worried
+  - a sink for sleepy
+
+  There is no reaction under Reduce Motion.
+- **Hero perch.** In mascot themes the mascot sits on the top edge of the "Net this month" card and handles the tap. The header shows the initial in every theme.
+- **Texture.** `ThemeTexture` draws a static Canvas: ice crystals for Penguin, scales and embers for Dragon. It appears on the hero card and on the empty month, empty donut and empty filter cards.
+- **Celebration.** `CelebrationLayer` plays a 1.8 s full-screen burst that touches pass through: snow for Penguin, embers for Dragon. It runs on save, paid back and under-average, driven by `FeedbackCenter.celebration`. It is skipped under Reduce Motion.
+- **Voice.** `Voice` holds the empty-state copy for each character, and FeedbackCenter lines differ between Penguin and Dragon. Switching theme makes the new character greet you, so the previous character's line doesn't linger.

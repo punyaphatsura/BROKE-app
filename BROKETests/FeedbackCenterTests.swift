@@ -17,8 +17,8 @@ struct FeedbackCenterTests {
         let f = FeedbackCenter()
         f.react(.saved(amount: 1140, note: "MK Suki"), character: .penguin)
         #expect(f.mood == .happy)
-        #expect(f.line == "Saved. ฿1,140 for MK Suki.")
-        #expect(f.toast == "Transaction saved")
+        #expect(f.line == "Saved, nice and cool. ฿1,140 for MK Suki.")
+        #expect(f.toast == "Saved, nice and cool")
         #expect(f.haptic?.kind == .success)
     }
 
@@ -26,6 +26,37 @@ struct FeedbackCenterTests {
         let f = FeedbackCenter()
         f.react(.saved(amount: 1140, note: "MK Suki"), character: .dragon)
         #expect(f.line == "Saved. Guarding ฿1,140 for MK Suki.")
+        #expect(f.toast == "Added to the hoard")
+    }
+
+    @Test func savedNormalStaysPlain() {
+        let f = FeedbackCenter()
+        f.react(.saved(amount: 1140, note: "MK Suki"), character: .normal)
+        #expect(f.line == "Saved.")
+        #expect(f.toast == "Transaction saved")
+    }
+
+    @Test func mascotThemesCelebrateSavesAndWins() {
+        let f = FeedbackCenter()
+        f.react(.saved(amount: 50, note: ""), character: .penguin)
+        #expect(f.celebration == 1)
+        f.react(.paidBack(855), character: .dragon)
+        #expect(f.celebration == 2)
+        f.react(.underAverage(percent: 12), character: .penguin)
+        #expect(f.celebration == 3)
+        f.react(.tap(todayNet: 0), character: .penguin)
+        f.react(.deleted, character: .dragon)
+        f.react(.saved(amount: 50, note: ""), character: .normal)
+        #expect(f.celebration == 3)
+    }
+
+    @Test func penguinAndDragonSoundDifferent() {
+        let p = FeedbackCenter(), d = FeedbackCenter()
+        for event in [MascotEvent.open(date(hour: 23)), .scanning(done: 0, total: 2), .deleted, .quota, .tap(todayNet: 0), .underAverage(percent: 10)] {
+            p.react(event, character: .penguin)
+            d.react(event, character: .dragon)
+            #expect(p.line != d.line)
+        }
     }
 
     @Test func normalUsesShortLine() {

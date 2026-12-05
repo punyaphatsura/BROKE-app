@@ -27,6 +27,7 @@ struct ContentView: View {
         .background(theme.bg.ignoresSafeArea())
         .tint(theme.accent)
         .toastHost()
+        .overlay { CelebrationLayer() }
     }
 }
 

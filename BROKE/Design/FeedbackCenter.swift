@@ -29,6 +29,8 @@ final class FeedbackCenter: ObservableObject {
     @Published private(set) var line: String = ""
     @Published private(set) var toast: String?
     @Published private(set) var haptic: Haptic?
+    /// Bumps when a mascot theme should play its celebration burst (save, paid back, under average).
+    @Published private(set) var celebration = 0
 
     private let toastDuration: Duration
     private let userName: () -> String
@@ -48,6 +50,7 @@ final class FeedbackCenter: ObservableObject {
             line = r.line
             if let text = r.toast { toast = text }
         }
+        if r.celebrates, character != .normal { celebration += 1 }
         if let kind = r.haptic {
             tick += 1
             haptic = Haptic(kind: kind, tick: tick)
@@ -82,6 +85,7 @@ final class FeedbackCenter: ObservableObject {
         let line: String
         let toast: String?
         let haptic: HapticKind?
+        var celebrates = false
     }
 
     private static func baht(_ amount: Double) -> String { "฿" + abs(amount).formattedCurrency }
@@ -98,7 +102,7 @@ final class FeedbackCenter: ObservableObject {
         case .open(let date):
             let hour = Calendar.current.component(.hour, from: date)
             if hour >= 22 || hour < 5 {
-                return Reaction(mood: .sleepy, line: pick("Still up? I will keep watch.", "Still up? I will keep watch.", "All caught up."), toast: nil, haptic: nil)
+                return Reaction(mood: .sleepy, line: pick("Still up? I'll keep the igloo warm.", "Still up? I will keep watch.", "All caught up."), toast: nil, haptic: nil)
             }
             return Reaction(mood: .happy, line: pick("\(hi). All caught up.", "\(hi). Your baht is safe with me.", "All caught up."), toast: nil, haptic: nil)
         case .slipsFound(let n):
@@ -107,34 +111,34 @@ final class FeedbackCenter: ObservableObject {
                             line: pick("I caught \(slips). Want to check them?", "Found \(slips). Want to check them?", "\(slips.prefix(1).uppercased() + slips.dropFirst()) to review."),
                             toast: n == 1 ? "1 slip ready to review" : "\(n) slips ready to review", haptic: nil)
         case .scanning:
-            return Reaction(mood: .alert, line: pick("Looking for new slips...", "Sniffing out new slips...", "Looking for new slips."), toast: nil, haptic: nil)
+            return Reaction(mood: .alert, line: pick("Fishing for new slips...", "Sniffing out new slips...", "Looking for new slips."), toast: nil, haptic: nil)
         case .saved(let amount, let note):
             let target = note.isEmpty ? "" : " for \(note)"
             return Reaction(mood: .happy,
-                            line: pick("Saved. \(baht(amount))\(target).", "Saved. Guarding \(baht(amount))\(target).", "Saved."),
-                            toast: "Transaction saved", haptic: .success)
+                            line: pick("Saved, nice and cool. \(baht(amount))\(target).", "Saved. Guarding \(baht(amount))\(target).", "Saved."),
+                            toast: pick("Saved, nice and cool", "Added to the hoard", "Transaction saved"), haptic: .success, celebrates: true)
         case .bigSpend(let amount):
             let text = "\(baht(amount)) is your biggest spend this month."
             return Reaction(mood: .worried, line: text, toast: "Transaction saved", haptic: .success)
         case .paidBack(let amount):
             return Reaction(mood: .celebrate,
                             line: pick("\(baht(amount)) is back in your pocket.", "\(baht(amount)) is back in the hoard.", "\(baht(amount)) paid back."),
-                            toast: "Marked as paid back", haptic: .success)
+                            toast: "Marked as paid back", haptic: .success, celebrates: true)
         case .underAverage(let percent):
             return Reaction(mood: .celebrate,
-                            line: pick("\(percent)% under your average. Nice month.", "\(percent)% under your average. Nice month.", "\(percent)% under your average."),
-                            toast: nil, haptic: .success)
+                            line: pick("\(percent)% under your average. Cool month.", "\(percent)% under your average. The hoard grows.", "\(percent)% under your average."),
+                            toast: nil, haptic: .success, celebrates: true)
         case .deleted:
             return Reaction(mood: .worried,
-                            line: pick("Deleted. Add it again any time from +.", "Deleted. Add it again any time from +.", "Deleted."),
+                            line: pick("Melted away. Add it again any time from +.", "Burned to ash. Add it again any time from +.", "Deleted."),
                             toast: "Transaction deleted", haptic: .warning)
         case .quota:
             return Reaction(mood: .sleepy,
-                            line: pick("Gemini is resting until tomorrow. QR slips still work.", "Gemini is resting until tomorrow. QR slips still work.", "Gemini limit reached. QR slips still work."),
+                            line: pick("Gemini is hibernating until tomorrow. QR slips still work.", "Gemini is napping on its gold until tomorrow. QR slips still work.", "Gemini limit reached. QR slips still work."),
                             toast: "Daily limit reached", haptic: .warning)
         case .tap(let net):
             let signed = (net < 0 ? "−" : "+") + baht(net)
-            return Reaction(mood: .celebrate, line: pick("Hi! Today so far: \(signed).", "Hi! Today so far: \(signed).", "Today so far: \(signed)."), toast: nil, haptic: .light)
+            return Reaction(mood: .celebrate, line: pick("Hi! Today so far: \(signed).", "Rawr! Today so far: \(signed).", "Today so far: \(signed)."), toast: nil, haptic: .light)
         }
     }
 }

@@ -344,7 +344,7 @@ struct CategoryBreakdownChart: View {
     }
 
     var body: some View {
-        BezelCard(padding: 18) {
+        BezelCard(padding: 18, textured: chartData.isEmpty) {
             if chartData.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "chart.pie")
@@ -352,10 +352,12 @@ struct CategoryBreakdownChart: View {
                         .foregroundStyle(theme.muted)
                         .frame(width: 64, height: 64)
                         .background(Circle().fill(theme.pillBg))
-                    Text("No spending in \(contextMonth.formatted(.dateTime.month(.wide)))\(Calendar.current.isDate(contextMonth, equalTo: Date(), toGranularity: .month) ? " yet" : "")")
+                    let voice = Voice.emptySpending(theme.character, month: contextMonth.formatted(.dateTime.month(.wide)),
+                                                    isCurrent: Calendar.current.isDate(contextMonth, equalTo: Date(), toGranularity: .month))
+                    Text(voice.title)
                         .font(.jakarta(15, .bold))
                         .foregroundStyle(theme.ink)
-                    Text("Categories show up here as you add expenses.")
+                    Text(voice.body)
                         .font(.jakarta(13))
                         .foregroundStyle(theme.muted)
                 }

@@ -20,4 +20,22 @@ struct MascotMotionTests {
             #expect(p.bobY == 0 && p.bobX == 0 && p.flapDegrees == 0)
         }
     }
+
+    @Test func moodChangeMovesTheWholeBody() {
+        let happy = MascotReaction.for(.happy, reduceMotion: false)
+        let celebrate = MascotReaction.for(.celebrate, reduceMotion: false)
+        let worried = MascotReaction.for(.worried, reduceMotion: false)
+        let sleepy = MascotReaction.for(.sleepy, reduceMotion: false)
+        #expect(happy.hop < 0)
+        #expect(celebrate.hop < happy.hop)
+        #expect(celebrate.spin > 0)
+        #expect(worried.hop == 0 && worried.shake > 0)
+        #expect(sleepy.hop > 0 && sleepy.stretch < 0)
+    }
+
+    @Test func reduceMotionSkipsTheReaction() {
+        for m in MascotMood.allCases {
+            #expect(MascotReaction.for(m, reduceMotion: true) == .none)
+        }
+    }
 }

@@ -10,6 +10,7 @@ struct SettingsView: View {
     @StateObject private var viewModel = SettingsViewModel()
     @EnvironmentObject var transactionStore: TransactionStore
     @EnvironmentObject var theme: ThemeManager
+    @EnvironmentObject var feedback: FeedbackCenter
     @AppStorage("userName") private var userName: String = ""
     @State private var isRequestingAccess = false
     @State private var isImportingFile = false
@@ -136,7 +137,10 @@ struct SettingsView: View {
         let selected = theme.character == option
         let swatch: String = option == .normal ? "111317" : (option == .penguin ? "E3EBF6" : "FAF0D2")
         return Button {
+            guard option != theme.character else { return }
             withWindowCrossfade { theme.character = option }
+            // The new character greets you, so the old one's line ("Rawr!") never lingers.
+            feedback.react(.open(Date()), character: option)
         } label: {
             VStack(spacing: 8) {
                 ZStack {

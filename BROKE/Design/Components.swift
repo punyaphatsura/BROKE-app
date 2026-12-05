@@ -70,11 +70,14 @@ extension View {
 struct BezelCard<Content: View>: View {
     let title: String?
     let padding: CGFloat
+    /// Draw the theme's faint pattern (Penguin ice, Dragon scales) behind the content.
+    let textured: Bool
     let content: Content
 
-    init(title: String? = nil, padding: CGFloat = 16, @ViewBuilder content: () -> Content) {
+    init(title: String? = nil, padding: CGFloat = 16, textured: Bool = false, @ViewBuilder content: () -> Content) {
         self.title = title
         self.padding = padding
+        self.textured = textured
         self.content = content()
     }
 
@@ -83,6 +86,7 @@ struct BezelCard<Content: View>: View {
             content
                 .padding(padding)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background { if textured { ThemeTexture() } }
                 .bezelCore()
         }
     }

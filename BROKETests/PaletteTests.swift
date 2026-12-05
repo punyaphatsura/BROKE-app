@@ -15,11 +15,22 @@ struct PaletteTests {
         #expect(p.bg == "EEF1F5")
     }
 
-    @Test func dragonDarkUsesNormalSurfaces() {
+    @Test func mascotDarkPalettesAreTintedNotNormal() {
+        let normal = Palette.resolve(.normal, dark: true)
+        let p = Palette.resolve(.penguin, dark: true)
         let d = Palette.resolve(.dragon, dark: true)
-        #expect(d.bg == "07080A")
+        #expect(p.bg == "050A12")
+        #expect(p.core == "0E1622")
+        #expect(p.accent == "5CE1FF")
+        #expect(d.bg == "0C0805")
+        #expect(d.core == "18110B")
         #expect(d.accent == "FFB800")
         #expect(d.accentText == "FFC940")
+        for palette in [p, d] {
+            #expect(palette.bg != normal.bg)
+            #expect(palette.core != normal.core)
+            #expect(palette.accent != palette.income) // money in must not read as the theme colour
+        }
     }
 
     @Test func normalIgnoresLightAppearance() {

@@ -14,17 +14,10 @@ struct Palette: Equatable {
         case (.dragon, false):
             return dragonLight
         case (.penguin, true):
-            return normal.withAccent("6E8BFF", onAccent: "050822", accentText: "8FA5FF")
+            return penguinDark
         case (.dragon, true):
-            return normal.withAccent("FFB800", onAccent: "241C0C", accentText: "FFC940")
+            return dragonDark
         }
-    }
-
-    private func withAccent(_ accent: String, onAccent: String, accentText: String) -> Palette {
-        Palette(bg: bg, shell: shell, ring: ring, core: core, core2: core2, highlight: highlight, ink: ink,
-                muted: muted, accent: accent, onAccent: onAccent, accentText: accentText, income: income,
-                line: line, glass: glass, pillBg: pillBg, bar: bar, okBg: okBg, okFg: okFg, warnBg: warnBg,
-                warnFg: warnFg, danger: danger, chartOther: chartOther)
     }
 
     private static let normal = Palette(
@@ -33,6 +26,22 @@ struct Palette: Equatable {
         accentText: "8FA5FF", income: "3DD9FF", line: "12FFFFFF", glass: "B814161B", pillBg: "0FFFFFFF",
         bar: "23272E", okBg: "243DD9FF", okFg: "3DD9FF", warnBg: "29FF8A4C", warnFg: "FF9A62",
         danger: "FF6B6B", chartOther: "4A505A")
+
+    /// Ice-tinted near-black with an icy cyan accent. Income moves to mint so it never reads as the theme colour.
+    private static let penguinDark = Palette(
+        bg: "050A12", shell: "0FBFE6FF", ring: "1FBFE6FF", core: "0E1622", core2: "142030",
+        highlight: "1ABFE6FF", ink: "EEF6FC", muted: "8597AB", accent: "5CE1FF", onAccent: "04121C",
+        accentText: "8BEBFF", income: "4CE0A8", line: "14BFE6FF", glass: "B80D1520", pillBg: "12BFE6FF",
+        bar: "1C2838", okBg: "244CE0A8", okFg: "4CE0A8", warnBg: "29FF8A4C", warnFg: "FF9A62",
+        danger: "FF6B6B", chartOther: "4A5868")
+
+    /// Ember-tinted near-black with the gold accent; ember orange lives in the texture and celebrations.
+    private static let dragonDark = Palette(
+        bg: "0C0805", shell: "0DFFD9A8", ring: "1AFFD9A8", core: "18110B", core2: "20170F",
+        highlight: "17FFD9A8", ink: "F7F1E8", muted: "A1937F", accent: "FFB800", onAccent: "241C0C",
+        accentText: "FFC940", income: "3DD9FF", line: "14FFD9A8", glass: "B81A120C", pillBg: "12FFD9A8",
+        bar: "2E2318", okBg: "243DD9FF", okFg: "3DD9FF", warnBg: "29FF8A4C", warnFg: "FF9A62",
+        danger: "FF6B6B", chartOther: "5A4E40")
 
     private static let penguinLight = Palette(
         bg: "EEF1F5", shell: "0A0F2346", ring: "140F2346", core: "FFFFFF", core2: "F6F8FB",

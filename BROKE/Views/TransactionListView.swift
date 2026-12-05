@@ -36,12 +36,12 @@ struct TransactionListView: View {
 
                 LazyVStack(spacing: 14) {
                     if groupedTransactions.isEmpty {
-                        BezelCard(padding: 24) {
+                        BezelCard(padding: 24, textured: true) {
                             VStack(spacing: 6) {
-                                Text(filterType == .income ? "No income here" : filterType == .expense ? "No expenses here" : "Nothing here yet")
+                                Text(Voice.emptyFilter(theme.character, filter: filterType).title)
                                     .font(.jakarta(15, .bold))
                                     .foregroundStyle(theme.ink)
-                                Text("Try another filter.")
+                                Text(Voice.emptyFilter(theme.character, filter: filterType).body)
                                     .font(.jakarta(13))
                                     .foregroundStyle(theme.muted)
                             }

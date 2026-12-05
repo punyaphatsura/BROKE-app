@@ -22,6 +22,29 @@ struct MascotMotion: Equatable {
     }
 }
 
+/// One-shot whole-body reaction when the mood changes: hop (pt, negative is up), stretch (extra y scale,
+/// negative squashes), sideways shake (pt) and spin (degrees).
+struct MascotReaction: Equatable {
+    let hop, stretch, shake, spin: Double
+
+    static let none = MascotReaction(hop: 0, stretch: 0, shake: 0, spin: 0)
+
+    static func `for`(_ mood: MascotMood, reduceMotion: Bool) -> MascotReaction {
+        guard !reduceMotion else { return .none }
+        switch mood {
+        case .happy:     return MascotReaction(hop: -8, stretch: 0.08, shake: 0, spin: 0)
+        case .alert:     return MascotReaction(hop: -11, stretch: 0.14, shake: 0, spin: 0)
+        case .celebrate: return MascotReaction(hop: -18, stretch: 0.12, shake: 0, spin: 14)
+        case .worried:   return MascotReaction(hop: 0, stretch: -0.06, shake: 4, spin: 0)
+        case .sleepy:    return MascotReaction(hop: 3, stretch: -0.1, shake: 0, spin: 0)
+        }
+    }
+}
+
+private struct MascotPose {
+    var x = 0.0, y = 0.0, scaleY = 1.0, spin = 0.0
+}
+
 struct MascotView: View {
     @EnvironmentObject var theme: ThemeManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -37,6 +60,36 @@ struct MascotView: View {
     var body: some View {
         if character != .normal {
             figure
+                .keyframeAnimator(initialValue: MascotPose(), trigger: mood) { content, pose in
+                    content
+                        .scaleEffect(x: 2 - pose.scaleY, y: pose.scaleY, anchor: .bottom)
+                        .rotationEffect(.degrees(pose.spin), anchor: .bottom)
+                        .offset(x: pose.x, y: pose.y)
+                } keyframes: { _ in
+                    let r = MascotReaction.for(mood, reduceMotion: reduceMotion)
+                    KeyframeTrack(\.y) {
+                        CubicKeyframe(r.hop, duration: 0.18)
+                        CubicKeyframe(0, duration: 0.16)
+                        SpringKeyframe(0, duration: 0.25)
+                    }
+                    KeyframeTrack(\.scaleY) {
+                        CubicKeyframe(1 + r.stretch, duration: 0.18)
+                        CubicKeyframe(1 - r.stretch * 0.5, duration: 0.14)
+                        SpringKeyframe(1, duration: 0.3)
+                    }
+                    KeyframeTrack(\.spin) {
+                        CubicKeyframe(r.spin, duration: 0.18)
+                        CubicKeyframe(-r.spin * 0.4, duration: 0.16)
+                        SpringKeyframe(0, duration: 0.3)
+                    }
+                    KeyframeTrack(\.x) {
+                        LinearKeyframe(r.shake, duration: 0.06)
+                        LinearKeyframe(-r.shake, duration: 0.08)
+                        LinearKeyframe(r.shake * 0.6, duration: 0.08)
+                        LinearKeyframe(-r.shake * 0.3, duration: 0.08)
+                        LinearKeyframe(0, duration: 0.08)
+                    }
+                }
                 .keyframeAnimator(initialValue: 0.0, trigger: hops) { content, y in
                     content.offset(y: y)
                 } keyframes: { _ in
