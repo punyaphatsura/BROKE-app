@@ -16,6 +16,7 @@ struct HomeView: View {
     @StateObject private var scannerViewModel = SlipScannerViewModel()
     @StateObject private var viewModel = HomeViewModel()
     @Environment(\.scenePhase) var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var ns
 
     @State private var newSlipsCount: Int = 0
@@ -130,6 +131,7 @@ struct HomeView: View {
             // Reserve space equal to the sticky header height so it never covers a row
             .safeAreaInset(edge: .top, spacing: 0) {
                 Color.clear.frame(height: showStickyHeader ? 64 : 0)
+                    .motion(Motion.snappy, value: showStickyHeader)
             }
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 geo.contentOffset.y
@@ -180,17 +182,20 @@ struct HomeView: View {
             .onChange(of: viewModel.currentYear) { updateTransactionsList() }
             .onReceive(transactionStore.$transactions) { _ in rebuildScrollCaches() }
 
-            // Sticky cumulative header overlay
-            if showStickyHeader {
-                StickyScrollHeader(
-                    date: stickyDate,
-                    cumulativeExpense: stickyExpense,
-                    cumulativeIncome: stickyIncome
-                )
-                .padding(.horizontal, 12)
-                .padding(.top, 4)
-                .reducibleTransition(.move(edge: .top).combined(with: .opacity))
-            }
+            // Sticky cumulative header overlay. State set from scroll callbacks ignores withAnimation (and insertion
+            // transitions), so it always stays in the tree and animates its own properties.
+            StickyScrollHeader(
+                date: stickyDate,
+                cumulativeExpense: stickyExpense,
+                cumulativeIncome: stickyIncome
+            )
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+            .opacity(showStickyHeader ? 1 : 0)
+            .offset(y: showStickyHeader || reduceMotion ? 0 : -24)
+            .motion(Motion.snappy, value: showStickyHeader)
+            .allowsHitTesting(showStickyHeader)
+            .accessibilityHidden(!showStickyHeader)
 
             if showingQuotaAlert {
                 quotaAlert
@@ -562,7 +567,7 @@ struct HomeView: View {
 
     private func updateStickyHeaderFromPositions() {
         guard scrollOffset > 0 else {
-            if showStickyHeader { withMotion(Motion.snappy) { showStickyHeader = false } }
+            if showStickyHeader { showStickyHeader = false }
             return
         }
         guard !transactionContentPositions.isEmpty else { return }
@@ -582,12 +587,11 @@ struct HomeView: View {
         let income = cumIncomeCache[txnId] ?? 0
         guard !showStickyHeader || date != stickyDate || expense != stickyExpense || income != stickyIncome else { return }
 
-        withMotion(Motion.snappy) {
-            showStickyHeader = true
-            stickyDate = date
-            stickyExpense = expense
-            stickyIncome = income
-        }
+        // Plain assignment: the header animates itself (see the overlay); withMotion has no effect in scroll callbacks.
+        showStickyHeader = true
+        stickyDate = date
+        stickyExpense = expense
+        stickyIncome = income
     }
 }
 
@@ -619,6 +623,7 @@ private struct StickyScrollHeader: View {
         .overlay(Capsule().strokeBorder(theme.ring, lineWidth: 1))
         .shadow(color: .black.opacity(0.18), radius: 20, y: 12)
         .accessibilityElement(children: .combine)
+        .motion(Motion.snappy, value: date)
     }
 
     private func total(_ label: String, _ value: Double, color: Color) -> some View {
@@ -629,6 +634,7 @@ private struct StickyScrollHeader: View {
                 .monospacedDigit()
                 .foregroundStyle(color)
                 .rollingNumber(value)
+                .motion(Motion.snappy, value: value)
         }
     }
 }
