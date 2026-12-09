@@ -158,7 +158,7 @@ enum IncomeCategory: String, CaseIterable, Codable, Identifiable {
 
 // Bank enum is now defined in Core/Models/Bank.swift
 
-struct SubTransaction: Identifiable, Codable {
+struct SubTransaction: Identifiable, Codable, Equatable {
     var id = UUID()
     var amount: Double
     var categoryId: ExpenseCategory
@@ -195,7 +195,7 @@ struct SubTransaction: Identifiable, Codable {
     }
 }
 
-struct Transaction: Identifiable, Codable {
+struct Transaction: Identifiable, Codable, Equatable {
     var id = UUID()
     var refId: String?
     var amount: Double

@@ -65,10 +65,6 @@ class HomeViewModel: ObservableObject {
         }
     }
     
-    func getTransactions(from store: TransactionStore) -> [Transaction] {
-        store.getTransactions(byMonth: currentMonth, year: currentYear)
-    }
-    
     func saveTransactionFromSlip(_ slipData: SlipData, into store: TransactionStore, suggestionProvider: (SlipData) -> ExpenseCategory) {
         let suggestedCategory = suggestionProvider(slipData)
         
