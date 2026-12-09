@@ -142,7 +142,8 @@ struct HomeView: View {
                 updateStickyHeaderFromPositions()
             }
             .onPreferenceChange(TransactionContentPositionKey.self) { positions in
-                for (id, y) in positions { transactionContentPositions[id] = y }
+                // Replace, don't merge: merged rows outlived their month and kept stale positions.
+                transactionContentPositions = positions
                 updateStickyHeaderFromPositions()
             }
             .refreshable { await refreshData() }
@@ -575,15 +576,8 @@ struct HomeView: View {
         }
         guard !transactionContentPositions.isEmpty else { return }
 
-        // Transaction positions include the section header height (~55pt) above each
-        // section's first row. Subtracting that offset makes the accumulation update
-        // when the section header leaves the screen — matching the timing users expect.
-        let candidate = transactionContentPositions
-            .filter { $0.value >= scrollOffset + 55 }
-            .min { $0.value < $1.value }
-            ?? transactionContentPositions.max { $0.value < $1.value }
-
-        guard let (txnId, _) = candidate else { return }
+        guard let txnId = Self.stickyRow(positions: transactionContentPositions, scrollOffset: scrollOffset,
+                                         inMonth: Set(cumExpenseCache.keys)) else { return }
 
         let date = sectionDateCache[txnId] ?? stickyDate
         let expense = cumExpenseCache[txnId] ?? 0
@@ -595,6 +589,20 @@ struct HomeView: View {
         stickyDate = date
         stickyExpense = expense
         stickyIncome = income
+    }
+
+    /// The row whose running totals the sticky header shows: the first row below the header.
+    static func stickyRow(positions: [UUID: CGFloat], scrollOffset: CGFloat, inMonth: Set<UUID>) -> UUID? {
+        // Transaction positions include the section header height (~55pt) above each
+        // section's first row. Subtracting that offset makes the accumulation update
+        // when the section header leaves the screen — matching the timing users expect.
+        // Only this month's rows: a row from the month you just left has no running totals and would show ฿0.
+        let rows = positions.filter { inMonth.contains($0.key) }
+        let candidate = rows
+            .filter { $0.value >= scrollOffset + 55 }
+            .min { $0.value < $1.value }
+            ?? rows.max { $0.value < $1.value }
+        return candidate?.key
     }
 }
 
