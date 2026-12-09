@@ -23,7 +23,7 @@ struct AnalyticsView: View {
 
     /// Reimbursable / lent money is never own spending; one-off outliers are optional.
     private var ownTransactions: [Transaction] {
-        transactionStore.getAllTransactions().filter { $0.reimbursement == nil && (includeOneOff || !$0.isOneOff) }
+        transactionStore.getAllTransactions().compactMap(\.ownShare).filter { includeOneOff || !$0.isOneOff }
     }
 
     private var hasOneOff: Bool {

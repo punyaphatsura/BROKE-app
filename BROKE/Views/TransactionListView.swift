@@ -78,7 +78,7 @@ struct TransactionListView: View {
     }
 
     private func summary(_ txns: [Transaction]) -> some View {
-        let totalExpense = txns.filter { $0.isOwnExpense }.reduce(0) { $0 + $1.amount }
+        let totalExpense = txns.reduce(0) { $0 + $1.ownExpenseAmount }
         let totalIncome = txns.filter { $0.type == .income }.reduce(0) { $0 + $1.amount }
         return BezelShell {
             VStack(spacing: 5) {

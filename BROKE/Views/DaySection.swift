@@ -20,8 +20,7 @@ struct DaySection: View {
     private var net: Double {
         transactions.reduce(0) { sum, t in
             if t.type == .income { return sum + t.amount }
-            if t.isOwnExpense { return sum - t.amount }
-            return sum
+            return sum - t.ownExpenseAmount
         }
     }
 

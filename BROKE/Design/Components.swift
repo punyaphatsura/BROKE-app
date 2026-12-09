@@ -196,6 +196,61 @@ struct PillButton: View {
     }
 }
 
+/// Hide-keyboard + one action, floating on top of the keyboard over a soft fade. Stands in for the
+/// system keyboard toolbar, whose iOS 26 glass bubbles sit see-through over the form.
+struct KeyboardBar: View {
+    @EnvironmentObject var theme: ThemeManager
+    let title: String
+    let systemImage: String
+    let isDisabled: Bool
+    let onDone: () -> Void
+    let action: () -> Void
+
+    var body: some View {
+        HStack {
+            Button(action: onDone) {
+                Image(systemName: "keyboard.chevron.compact.down")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(theme.ink)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(theme.core))
+                    .overlay(Circle().strokeBorder(theme.ring, lineWidth: 1))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityLabel("Hide keyboard")
+            Spacer()
+            Button(action: action) {
+                HStack(spacing: 8) {
+                    Text(title).font(.jakarta(15, .bold))
+                    Image(systemName: systemImage).font(.system(size: 14, weight: .bold))
+                }
+                .foregroundStyle(theme.onAccent)
+                .padding(.horizontal, 20)
+                .frame(height: 44)
+                .background(Capsule().fill(theme.accent))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(PressableStyle())
+            .disabled(isDisabled)
+            .opacity(isDisabled ? 0.5 : 1)
+            // Opaque backing so the dimmed pill doesn't show the form scrolling under it.
+            .background(Capsule().fill(theme.bg))
+            .shadow(color: .black.opacity(0.18), radius: 14, y: 8)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 20)
+        .padding(.bottom, 8)
+        .background {
+            // Fade the form out under the buttons instead of cutting it off with a hard edge.
+            LinearGradient(stops: [.init(color: theme.bg.opacity(0), location: 0),
+                                   .init(color: theme.bg, location: 0.55)],
+                           startPoint: .top, endPoint: .bottom)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 // MARK: - Segmented
 
 struct PillSegmented<T: Hashable>: View {

@@ -165,16 +165,22 @@ struct SubTransaction: Identifiable, Codable {
     var note: String = ""
     /// nil means the sub-transaction shares the parent transaction's date.
     var date: Date? = nil
+    /// This item alone was paid for someone else (the parent's own flag covers the whole transaction).
+    var reimbursement: Transaction.ReimbursementKind? = nil
+    var isReimbursed: Bool = false
 
-    init(amount: Double, categoryId: ExpenseCategory, note: String = "", date: Date? = nil) {
+    init(amount: Double, categoryId: ExpenseCategory, note: String = "", date: Date? = nil,
+         reimbursement: Transaction.ReimbursementKind? = nil, isReimbursed: Bool = false) {
         self.amount = amount
         self.categoryId = categoryId
         self.note = note
         self.date = date
+        self.reimbursement = reimbursement
+        self.isReimbursed = isReimbursed
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, amount, categoryId, note, date
+        case id, amount, categoryId, note, date, reimbursement, isReimbursed
     }
 
     init(from decoder: Decoder) throws {
@@ -184,6 +190,8 @@ struct SubTransaction: Identifiable, Codable {
         categoryId = try container.decode(ExpenseCategory.self, forKey: .categoryId)
         note = (try? container.decode(String.self, forKey: .note)) ?? ""
         date = try container.decodeIfPresent(Date.self, forKey: .date)
+        reimbursement = try container.decodeIfPresent(Transaction.ReimbursementKind.self, forKey: .reimbursement)
+        isReimbursed = (try container.decodeIfPresent(Bool.self, forKey: .isReimbursed)) ?? false
     }
 }
 
@@ -219,7 +227,57 @@ struct Transaction: Identifiable, Codable {
 
     /// Counts toward the user's own spending (reimbursable/lent money is not theirs to spend).
     var isOwnExpense: Bool { type == .expense && reimbursement == nil }
-    var isAwaitingRepayment: Bool { reimbursement != nil && !isReimbursed }
+
+    /// The part of this expense that is the user's own spending: 0 when the whole thing is
+    /// reimbursable/lent, otherwise the amount minus sub-items paid for someone else.
+    var ownExpenseAmount: Double {
+        guard isOwnExpense else { return 0 }
+        return amount - (subTransactions ?? []).filter { $0.reimbursement != nil }.reduce(0) { $0 + $1.amount }
+    }
+
+    /// This transaction with the parts paid for others removed; nil when none of it is own spending.
+    /// Analytics works on this so charts, categories and trends all agree with `ownExpenseAmount`.
+    var ownShare: Transaction? {
+        guard reimbursement == nil else { return nil }
+        guard let subs = subTransactions, subs.contains(where: { $0.reimbursement != nil }) else { return self }
+        var share = self
+        let own = subs.filter { $0.reimbursement == nil }
+        share.amount = ownExpenseAmount
+        share.subTransactions = own.isEmpty ? nil : own
+        return share.amount > 0 ? share : nil
+    }
+
+    /// Money still owed back: the whole transaction when it is flagged, otherwise each flagged sub-item.
+    var pendingRepayments: [PendingRepayment] {
+        if let kind = reimbursement {
+            return isReimbursed ? [] : [PendingRepayment(id: id, transaction: self, kind: kind, amount: amount, title: description, date: date)]
+        }
+        return (subTransactions ?? []).compactMap { sub in
+            guard let kind = sub.reimbursement, !sub.isReimbursed else { return nil }
+            return PendingRepayment(id: sub.id, transaction: self, kind: kind, amount: sub.amount,
+                                    title: sub.note.isEmpty ? description : sub.note, date: sub.date ?? date)
+        }
+    }
+
+    /// Marks the repayment `id` (this transaction's id, or one of its sub-items') as paid back.
+    func settling(_ id: UUID) -> Transaction {
+        var settled = self
+        if id == self.id {
+            settled.isReimbursed = true
+        } else if let i = settled.subTransactions?.firstIndex(where: { $0.id == id }) {
+            settled.subTransactions?[i].isReimbursed = true
+        }
+        return settled
+    }
+
+    struct PendingRepayment: Identifiable {
+        let id: UUID
+        let transaction: Transaction
+        let kind: ReimbursementKind
+        let amount: Double
+        let title: String
+        let date: Date
+    }
 
     enum TransactionSource: String, Codable {
         case manual

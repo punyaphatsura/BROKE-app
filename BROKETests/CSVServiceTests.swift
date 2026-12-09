@@ -241,6 +241,29 @@ struct CSVImportServiceTests {
         #expect(subs[1].note == "matcha")
     }
 
+    @Test func roundTrip_preservesSubTransactionReimbursement() {
+        let original = Transaction(
+            amount: 1000,
+            description: "Dinner",
+            date: makeDate(2026, 12, 1, 19, 0),
+            type: .expense,
+            source: .manual,
+            categoryId: .food,
+            subTransactions: [
+                SubTransaction(amount: 400, categoryId: .food, note: "mine"),
+                SubTransaction(amount: 350, categoryId: .food, note: "Ton", reimbursement: .loan),
+                SubTransaction(amount: 250, categoryId: .transport, note: "taxi", date: makeDate(2026, 12, 2, 0, 0), reimbursement: .claim, isReimbursed: true),
+            ]
+        )
+        let csv = CSVExportService().generateCSV(transactions: [original])
+        #expect(csv.contains("Food|400.00|mine;Food|350.00|Ton||loan|No;Transport|250.00|taxi|2026-12-02|claim|Yes"))
+        let subs = service.parseBrokeCSV(content: csv).first?.subTransactions ?? []
+        #expect(subs.map(\.reimbursement) == [nil, .loan, .claim])
+        #expect(subs.map(\.isReimbursed) == [false, false, true])
+        #expect(subs[1].date == nil)
+        #expect(subs[2].date != nil)
+    }
+
     @Test func parseBroke_subDateBuddhistYear_convertsToGregorian() {
         let csv = "Date,Time,Type,Category,Amount,Note,Sender,Receiver,Bank,RefID,Annual,SubTransactions\n2026-10-01,09:00,Expense,Food,10.00,x,-,-,-,-,No,Food|10.00|a|2569-09-30\n"
         let subs = service.parseBrokeCSV(content: csv).first?.subTransactions ?? []
