@@ -290,7 +290,7 @@ struct SummaryStatsBoard: View {
                 .minimumScaleFactor(0.7)
                 .rollingNumber(value)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .bezelCore(fill: theme.core2)
@@ -344,7 +344,7 @@ struct CategoryBreakdownChart: View {
     }
 
     var body: some View {
-        BezelCard(padding: 18, textured: chartData.isEmpty) {
+        BezelCard(textured: chartData.isEmpty) {
             if chartData.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "chart.pie")
@@ -718,7 +718,7 @@ struct TopTransactionsList: View {
                         .liftTransition()
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .bezelCore()
             }
         }
@@ -832,7 +832,7 @@ struct CategoryPerformanceList: View {
                         .liftTransition()
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .bezelCore()
             }
         }
@@ -948,7 +948,7 @@ struct AnnualExpensesSection: View {
                         }
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .bezelCore()
             }
         }
@@ -984,7 +984,7 @@ struct ExpenseTrendChart: View {
     }
 
     var body: some View {
-        BezelCard(padding: 18) {
+        BezelCard {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top) {
                     Text("Spending over time").font(.jakarta(15, .bold)).foregroundStyle(theme.ink)

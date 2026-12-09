@@ -45,8 +45,8 @@ struct DaySection: View {
                         .foregroundStyle(theme.muted)
                         .rollingNumber(net)
                 }
-                .padding(.horizontal, 7)
-                .padding(.top, 1)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
                 .padding(.bottom, 8)
 
                 VStack(spacing: 0) {
@@ -61,7 +61,7 @@ struct DaySection: View {
                             .liftTransition()
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .bezelCore()
             }
         }

@@ -31,7 +31,7 @@ struct BezelShell<Content: View>: View {
                 Text(title)
                     .font(.jakarta(13, .bold))
                     .foregroundStyle(theme.ink)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 16)
                     .padding(.top, 8)
                     .padding(.bottom, 10)
             }
@@ -108,7 +108,8 @@ struct Eyebrow: View {
     var body: some View {
         Text(text.uppercased())
             .font(.jakarta(10, .semibold))
-            .tracking(1.6)
+            // Letter-spacing pulls Thai vowel and tone marks off their consonants, so track Latin only.
+            .tracking(text.allSatisfy(\.isASCII) ? 1.6 : 0)
             .lineLimit(1)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)

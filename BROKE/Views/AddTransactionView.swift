@@ -125,7 +125,7 @@ struct AddTransactionView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 14)
-                    .padding(.bottom, 110)
+                    .padding(.bottom, 16)
                     // Annual (recurs yearly) and one-off (never recurs) contradict each other
                     .onChange(of: isAnnual) { _, on in if on { withMotion { isOneOff = false } } }
                     .onChange(of: isOneOff) { _, on in if on { withMotion { isAnnual = false } } }
@@ -149,6 +149,8 @@ struct AddTransactionView: View {
                         }
                         .disabled(Double(amount) == nil)
                         .opacity(Double(amount) == nil ? 0.5 : 1)
+                        // Opaque backing so the dimmed button doesn't show the form scrolling under it.
+                        .background(Capsule().fill(theme.bg))
                         .padding(.horizontal, 16)
                         .padding(.bottom, 12)
                         .reducibleTransition(.move(edge: .bottom).combined(with: .opacity))
@@ -406,7 +408,7 @@ struct AddTransactionView: View {
                     .liftTransition()
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .bezelCore()
@@ -429,7 +431,7 @@ struct AddTransactionView: View {
                         .foregroundStyle(theme.muted)
                         .rollingNumber(used)
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 10)
 
@@ -467,7 +469,7 @@ struct AddTransactionView: View {
                     }
                     .padding(.top, 12)
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .padding(.top, 4)
                 .padding(.bottom, 12)
                 .bezelCore()
@@ -561,7 +563,7 @@ struct AddTransactionView: View {
                 .padding(.vertical, 12)
                 .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .bezelCore()
         }
     }
@@ -604,7 +606,7 @@ struct AddTransactionView: View {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 60)
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .bezelCore()
         }
