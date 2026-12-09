@@ -147,7 +147,7 @@ class TransactionStore: ObservableObject {
     }
     
     func totalExpense() -> Double {
-        transactions.filter { $0.isOwnExpense }.reduce(0) { $0 + $1.amount }
+        transactions.reduce(0) { $0 + $1.ownExpenseAmount }
     }
     
     func balance() -> Double {

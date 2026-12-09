@@ -5,14 +5,14 @@
 
 import SwiftUI
 
-/// Home card listing reimbursable / lent expenses that haven't been paid back yet, across all months.
+/// Home card listing reimbursable / lent money (whole transactions or single sub-items) not yet paid back, across all months.
 struct PendingReimbursementsCard: View {
     @EnvironmentObject var transactionStore: TransactionStore
     @EnvironmentObject var theme: ThemeManager
     @EnvironmentObject var feedback: FeedbackCenter
 
-    private var pending: [Transaction] {
-        transactionStore.getAllTransactions().filter(\.isAwaitingRepayment).sorted { $0.date < $1.date }
+    private var pending: [Transaction.PendingRepayment] {
+        transactionStore.getAllTransactions().flatMap(\.pendingRepayments).sorted { $0.date < $1.date }
     }
 
     var body: some View {
@@ -32,27 +32,25 @@ struct PendingReimbursementsCard: View {
                     }
                     .padding(.bottom, 4)
 
-                    ForEach(items) { tx in
+                    ForEach(items) { item in
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(tx.description)
+                                Text(item.title)
                                     .font(.jakarta(14, .medium))
                                     .foregroundStyle(theme.ink)
                                     .lineLimit(1)
-                                Text("\(tx.reimbursement?.label ?? ""), \(tx.date.formatted(.dateTime.day().month(.abbreviated)))")
+                                Text("\(item.kind.label), \(item.date.formatted(.dateTime.day().month(.abbreviated)))")
                                     .font(.jakarta(12))
                                     .foregroundStyle(theme.muted)
                             }
                             Spacer()
-                            Text(tx.amount.baht)
+                            Text(item.amount.baht)
                                 .font(.jakarta(14, .semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(theme.ink)
                             Button {
-                                var settled = tx
-                                settled.isReimbursed = true
-                                withMotion { transactionStore.updateTransaction(settled) }
-                                feedback.react(.paidBack(tx.amount), character: theme.character)
+                                withMotion { transactionStore.updateTransaction(item.transaction.settling(item.id)) }
+                                feedback.react(.paidBack(item.amount), character: theme.character)
                             } label: {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 15, weight: .semibold))
@@ -61,7 +59,7 @@ struct PendingReimbursementsCard: View {
                                     .background(Circle().fill(theme.pillBg))
                             }
                             .buttonStyle(PressableStyle())
-                            .accessibilityLabel("ได้เงินคืนแล้ว: \(tx.description)")
+                            .accessibilityLabel("ได้เงินคืนแล้ว: \(item.title)")
                         }
                         .padding(.vertical, 6)
                         .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }

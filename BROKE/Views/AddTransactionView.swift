@@ -47,6 +47,8 @@ struct AddTransactionView: View {
         var note: String = ""
         /// nil shows and saves as the parent's date.
         var date: Date? = nil
+        var reimbursement: Transaction.ReimbursementKind? = nil
+        var isReimbursed: Bool = false
     }
 
     // For custom date picker
@@ -521,6 +523,11 @@ struct AddTransactionView: View {
                 .foregroundStyle(theme.ink)
                 .onChange(of: draft.wrappedValue.amount) { handleDraftChange() }
 
+            // A whole-transaction flag already covers every item.
+            if reimbursement == nil {
+                subWhoseMoneyMenu(draft)
+            }
+
             Button { deleteDraft(id: draft.wrappedValue.id) } label: {
                 Image(systemName: "minus")
                     .font(.system(size: 12, weight: .bold))
@@ -534,6 +541,31 @@ struct AddTransactionView: View {
             .accessibilityLabel("Remove item")
         }
         .padding(.vertical, 6)
+    }
+
+    /// Per-item เบิกได้ / ให้ยืม, e.g. a group meal where friends owe their share.
+    private func subWhoseMoneyMenu(_ draft: Binding<DraftSubTransaction>) -> some View {
+        let kind = draft.wrappedValue.reimbursement
+        return Menu {
+            Picker("เงินของใคร", selection: draft.reimbursement) {
+                Text("จ่ายเอง").tag(Transaction.ReimbursementKind?.none)
+                ForEach(Transaction.ReimbursementKind.allCases, id: \.self) { option in
+                    Label(option.label, systemImage: option.icon).tag(Optional(option))
+                }
+            }
+            if let kind {
+                Toggle(kind == .claim ? "เบิกเงินแล้ว" : "ได้เงินคืนแล้ว", isOn: draft.isReimbursed)
+            }
+        } label: {
+            Image(systemName: kind?.icon ?? "person.crop.circle")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(kind == nil ? theme.muted : (draft.wrappedValue.isReimbursed ? theme.muted : theme.accentText))
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(kind == nil ? Color.clear : theme.pillBg))
+                .frame(width: 36, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("เงินของใคร: \(kind?.label ?? "จ่ายเอง")\(draft.wrappedValue.isReimbursed ? ", คืนแล้ว" : "")")
     }
 
     // MARK: Flags
@@ -892,7 +924,10 @@ struct AddTransactionView: View {
 
         // Handle SubTransactions
         if let subs = transaction.subTransactions {
-            draftSubTransactions = subs.map { DraftSubTransaction(amount: String($0.amount), category: $0.categoryId, note: $0.note, date: $0.date) }
+            draftSubTransactions = subs.map {
+                DraftSubTransaction(amount: String($0.amount), category: $0.categoryId, note: $0.note, date: $0.date,
+                                    reimbursement: $0.reimbursement, isReimbursed: $0.isReimbursed)
+            }
             // Only add empty row if there is remaining amount
             let subTotal = subs.reduce(0) { $0 + $1.amount }
             if subTotal < (Double(amount) ?? 0.0) {
@@ -910,7 +945,8 @@ struct AddTransactionView: View {
         let finalSubs: [SubTransaction]? = {
             let valid = draftSubTransactions.compactMap { draft -> SubTransaction? in
                 guard let val = Double(draft.amount), val > 0 else { return nil }
-                return SubTransaction(amount: val, categoryId: draft.category, note: draft.note, date: draft.date)
+                return SubTransaction(amount: val, categoryId: draft.category, note: draft.note, date: draft.date,
+                                      reimbursement: draft.reimbursement, isReimbursed: draft.reimbursement != nil && draft.isReimbursed)
             }
             return valid.isEmpty ? nil : valid
         }()

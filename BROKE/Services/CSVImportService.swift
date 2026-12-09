@@ -212,16 +212,19 @@ class CSVImportService {
         return date
     }
 
-    /// Inverse of `CSVExportService.encodeSubTransactions`: `Category|Amount|Note[|yyyy-MM-dd];...`
+    /// Inverse of `CSVExportService.encodeSubTransactions`: `Category|Amount|Note[|yyyy-MM-dd[|claim|Yes]];...`
     private func parseSubTransactions(_ cell: String) -> [SubTransaction]? {
         let subs = cell.split(separator: ";").compactMap { entry -> SubTransaction? in
-            let parts = entry.split(separator: "|", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
+            let parts = entry.split(separator: "|", maxSplits: 5, omittingEmptySubsequences: false).map(String.init)
             guard parts.count >= 2, let amount = Double(parts[1]) else { return nil }
+            let kind = parts.count > 4 ? Transaction.ReimbursementKind(rawValue: parts[4]) : nil
             return SubTransaction(
                 amount: amount,
                 categoryId: matchExpenseCategory(named: parts[0]),
                 note: parts.count > 2 ? parts[2] : "",
-                date: parts.count > 3 ? parseBrokeDate(parts[3], time: "") : nil
+                date: parts.count > 3 && !parts[3].isEmpty ? parseBrokeDate(parts[3], time: "") : nil,
+                reimbursement: kind,
+                isReimbursed: kind != nil && parts.count > 5 && parts[5] == "Yes"
             )
         }
         return subs.isEmpty ? nil : subs

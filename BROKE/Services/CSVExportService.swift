@@ -66,8 +66,9 @@ class CSVExportService {
         return csvString
     }
 
-    /// Encodes sub-transactions as `Category|Amount|Note[|yyyy-MM-dd];...` so a transaction stays on one row.
-    /// The date part is only written when the sub-transaction has its own date.
+    /// Encodes sub-transactions as `Category|Amount|Note[|yyyy-MM-dd[|claim|Yes]];...` so a transaction stays on one row.
+    /// The date part is only written when the sub-transaction has its own date or a reimbursement flag
+    /// (then it may be empty); the reimbursement parts only when the item is flagged.
     /// `|` and `;` inside a note are replaced with spaces since they act as delimiters.
     private func encodeSubTransactions(_ subs: [SubTransaction]?, dateFormatter: DateFormatter) -> String {
         guard let subs = subs, !subs.isEmpty else { return "" }
@@ -77,8 +78,11 @@ class CSVExportService {
                 .replacingOccurrences(of: ";", with: " ")
                 .replacingOccurrences(of: "\n", with: " ")
             let base = "\(sub.categoryId.displayName)|\(String(format: "%.2f", sub.amount))|\(note)"
-            guard let date = sub.date else { return base }
-            return "\(base)|\(dateFormatter.string(from: date))"
+            let date = sub.date.map(dateFormatter.string(from:)) ?? ""
+            if let kind = sub.reimbursement {
+                return "\(base)|\(date)|\(kind.rawValue)|\(sub.isReimbursed ? "Yes" : "No")"
+            }
+            return date.isEmpty ? base : "\(base)|\(date)"
         }.joined(separator: ";")
     }
 

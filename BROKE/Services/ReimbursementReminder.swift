@@ -11,7 +11,7 @@ enum ReimbursementReminder {
     private static let id = "reimbursement-reminder"
 
     static func sync(with transactions: [Transaction]) {
-        let pending = transactions.filter(\.isAwaitingRepayment)
+        let pending = transactions.flatMap(\.pendingRepayments)
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [id])
         guard !pending.isEmpty else { return }

@@ -150,11 +150,52 @@ struct ReimbursementTests {
     @Test func reimbursableExpense_isNotOwnSpending_untilFlagRemoved() {
         var t = Transaction(amount: 300, description: "lent", date: Date(), type: .expense, source: .manual, reimbursement: .loan)
         #expect(t.isOwnExpense == false)
-        #expect(t.isAwaitingRepayment == true)
-        t.isReimbursed = true
-        #expect(t.isAwaitingRepayment == false)
+        #expect(t.ownExpenseAmount == 0)
+        #expect(t.pendingRepayments.count == 1)
+        t = t.settling(t.id)
+        #expect(t.pendingRepayments.isEmpty)
         t.reimbursement = nil
         #expect(t.isOwnExpense == true)
+    }
+
+    private func groupMeal() -> Transaction {
+        // ฿1000 dinner: my ฿400 plate, ฿350 a friend owes, ฿250 left unsplit (parent category)
+        Transaction(amount: 1000, description: "Dinner", date: Date(), type: .expense, source: .manual, categoryId: .food,
+                    subTransactions: [SubTransaction(amount: 400, categoryId: .food, note: "mine"),
+                                      SubTransaction(amount: 350, categoryId: .food, note: "Ton", reimbursement: .loan)])
+    }
+
+    @Test func subItemLoan_isExcludedFromOwnSpendingAndAnalytics() throws {
+        let t = groupMeal()
+        #expect(t.ownExpenseAmount == 650)
+        let share = try #require(t.ownShare)
+        #expect(share.amount == 650)
+        #expect(share.subTransactions?.map(\.note) == ["mine"])
+        #expect(flattenTransactions([share]).reduce(0) { $0 + $1.amount } == 400) // only flattened items count, as before
+    }
+
+    @Test func subItemLoan_isPendingUntilSettled() {
+        let t = groupMeal()
+        let pending = t.pendingRepayments
+        #expect(pending.map(\.title) == ["Ton"])
+        #expect(pending.first?.amount == 350)
+        let settled = t.settling(pending[0].id)
+        #expect(settled.pendingRepayments.isEmpty)
+        #expect(settled.ownExpenseAmount == 650) // paid back, still not own spending
+    }
+
+    @Test func wholeFlag_overridesSubItems() {
+        var t = groupMeal()
+        t.reimbursement = .claim
+        #expect(t.ownShare == nil)
+        #expect(t.pendingRepayments.map(\.id) == [t.id])
+    }
+
+    @Test func allSubItemsLent_noRemainder_hasNoOwnShare() {
+        let t = Transaction(amount: 100, description: "x", date: Date(), type: .expense, source: .manual,
+                            subTransactions: [SubTransaction(amount: 100, categoryId: .food, reimbursement: .loan)])
+        #expect(t.ownShare == nil)
+        #expect(t.ownExpenseAmount == 0)
     }
 
     @Test func legacyJSON_withoutReimbursementFields_decodes() throws {
