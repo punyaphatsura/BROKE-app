@@ -49,6 +49,9 @@ struct AddTransactionView: View {
         var date: Date? = nil
         var reimbursement: Transaction.ReimbursementKind? = nil
         var isReimbursed: Bool = false
+
+        /// What the amount works out to; it may hold a formula like "120+85×2".
+        var value: Double? { AmountFormula.evaluate(amount) }
     }
 
     // For custom date picker
@@ -64,6 +67,10 @@ struct AddTransactionView: View {
     @State private var isReimbursed: Bool = false
 
     @State private var isCategoryExpanded: Bool = false
+    /// Which amount CalculatorPad is typing into. The keypad stands in for the system keyboard, so it sits
+    /// outside `focusedField`.
+    private enum CalculatorTarget: Hashable { case total, item(UUID) }
+    @State private var calculatorTarget: CalculatorTarget? = nil
     @FocusState private var focusedField: Field?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var smoothImage
@@ -71,12 +78,11 @@ struct AddTransactionView: View {
     @Namespace private var chips
 
     enum Field: Hashable {
-        case amount
         case description
         case sender
         case receiver
         case refId
-        case subAmount(UUID) // Focus per row
+        case subNote(UUID)
     }
 
     init(slipData: SlipData? = nil, transactionToEdit: Transaction? = nil) {
@@ -104,53 +110,70 @@ struct AddTransactionView: View {
 
             NavigationStack {
                 ScrollView {
-                    VStack(spacing: 14) {
-                        header
-                        PillSegmented(selection: $type, options: [(.expense, "Expense"), (.income, "Income"), (.transfer, "Transfer")])
-                        amountCard
-                        if type != .transfer {
-                            categorySection.liftTransition()
-                        }
-                        noteSection
-                        if type == .expense {
-                            Group {
-                                whoseMoneySection
-                                subTransactionsSection
-                                flagsSection
+                    ScrollViewReader { proxy in
+                        VStack(spacing: 14) {
+                            header
+                            PillSegmented(selection: $type, options: [(.expense, "Expense"), (.income, "Income"), (.transfer, "Transfer")])
+                            amountCard
+                            if type != .transfer {
+                                categorySection.liftTransition()
                             }
-                            .liftTransition()
+                            noteSection
+                            if type == .expense {
+                                Group {
+                                    whoseMoneySection
+                                    subTransactionsSection
+                                    flagsSection
+                                }
+                                .liftTransition()
+                            }
+                            if loadedImage != nil || transactionToEdit?.imagePath != nil {
+                                slipImageSection
+                            }
+                            moreDetailsSection
                         }
-                        if loadedImage != nil || transactionToEdit?.imagePath != nil {
-                            slipImageSection
+                        .padding(.horizontal, 16)
+                        .padding(.top, 14)
+                        .padding(.bottom, 16)
+                        // Annual (recurs yearly) and one-off (never recurs) contradict each other
+                        .onChange(of: isAnnual) { _, on in if on { withMotion { isOneOff = false } } }
+                        .onChange(of: isOneOff) { _, on in if on { withMotion { isAnnual = false } } }
+                        .onChange(of: type) { _, newType in
+                            if newType != .expense {
+                                isAnnual = false
+                                isOneOff = false
+                                reimbursement = nil
+                                isReimbursed = false
+                            }
                         }
-                        moreDetailsSection
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 14)
-                    .padding(.bottom, 16)
-                    // Annual (recurs yearly) and one-off (never recurs) contradict each other
-                    .onChange(of: isAnnual) { _, on in if on { withMotion { isOneOff = false } } }
-                    .onChange(of: isOneOff) { _, on in if on { withMotion { isAnnual = false } } }
-                    .onChange(of: type) { _, newType in
-                        if newType != .expense {
-                            isAnnual = false
-                            isOneOff = false
-                            reimbursement = nil
-                            isReimbursed = false
+                        // The keypad covers the lower half; bring the item being typed into view.
+                        .onChange(of: calculatorTarget) { _, target in
+                            if case .item(let id) = target { withMotion { proxy.scrollTo(id, anchor: .center) } }
                         }
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .background(theme.bg)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    // While typing, the keyboard bar carries Save; the floating button steps aside so it
-                    // doesn't ride up on the keyboard and cover the field being edited.
-                    if focusedField == nil {
+                    // While typing, a slim bar on the keyboard carries Save; the floating button steps aside
+                    // so it doesn't ride up on the keyboard and cover the field being edited.
+                    if calculatorTarget != nil {
+                        VStack(spacing: 0) {
+                            KeyboardBar(title: "Save", systemImage: "checkmark", isDisabled: amountValue == nil,
+                                        onDone: closeCalculator, action: saveTransaction)
+                            CalculatorPad(text: calculatorText)
+                        }
+                        .reducibleTransition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if focusedField != nil {
+                        KeyboardBar(title: "Save", systemImage: "checkmark", isDisabled: amountValue == nil,
+                                    onDone: { focusedField = nil }, action: saveTransaction)
+                            .transition(.opacity)
+                    } else {
                         IslandButton(transactionToEdit == nil && slipData == nil ? "Save transaction" : "Save", systemImage: "checkmark") {
                             saveTransaction()
                         }
-                        .disabled(Double(amount) == nil)
-                        .opacity(Double(amount) == nil ? 0.5 : 1)
+                        .disabled(amountValue == nil)
+                        .opacity(amountValue == nil ? 0.5 : 1)
                         // Opaque backing so the dimmed button doesn't show the form scrolling under it.
                         .background(Capsule().fill(theme.bg))
                         .padding(.horizontal, 16)
@@ -159,16 +182,14 @@ struct AddTransactionView: View {
                     }
                 }
                 .motion(Motion.snappy, value: focusedField == nil)
-                .toolbar(.hidden, for: .navigationBar)
-                .toolbar {
-                    ToolbarItemGroup(placement: .keyboard) {
-                        Button("Done") { focusedField = nil }
-                        Spacer()
-                        Button("Save") { saveTransaction() }
-                            .fontWeight(.bold)
-                            .disabled(Double(amount) == nil)
-                    }
+                .motion(Motion.snappy, value: calculatorTarget == nil)
+                // Focusing another field brings up the system keyboard, so the keypad makes way.
+                .onChange(of: focusedField) { _, field in if field != nil { closeCalculator() } }
+                // The item being typed was removed (deleted, or cleared as a spare empty row).
+                .onChange(of: draftSubTransactions.map(\.id)) { _, ids in
+                    if case .item(let id) = calculatorTarget, !ids.contains(id) { withMotion { calculatorTarget = nil } }
                 }
+                .toolbar(.hidden, for: .navigationBar)
             }
             .onAppear {
                 if let transaction = transactionToEdit {
@@ -216,24 +237,53 @@ struct AddTransactionView: View {
         .padding(.horizontal, 4)
     }
 
+    private func caret(height: CGFloat, width: CGFloat) -> some View {
+        Capsule()
+            .fill(theme.accent)
+            .frame(width: width, height: height)
+            .phaseAnimator([1.0, 0.0]) { caret, opacity in caret.opacity(opacity) }
+                animation: { _ in .easeInOut(duration: 0.5) }
+    }
+
+    /// "= ฿290" under an amount holding a formula, or a warning when it doesn't work out.
+    @ViewBuilder
+    private func formulaResult(of text: String, size: CGFloat) -> some View {
+        if AmountFormula.isFormula(text) {
+            let value = AmountFormula.evaluate(text)
+            Text(value.map { "= \($0.baht)" } ?? "Not a valid amount")
+                .font(.jakarta(size, .semibold))
+                .monospacedDigit()
+                .foregroundStyle(value == nil ? theme.danger : theme.accentText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .liftTransition()
+        }
+    }
+
     private var amountCard: some View {
         BezelCard(padding: 20) {
             VStack(spacing: 10) {
                 Eyebrow("Amount")
-                HStack(alignment: .firstTextBaseline, spacing: 2) {
-                    Text("฿").font(.jakarta(34, .bold)).foregroundStyle(theme.muted)
-                    TextField("0", text: $amount)
-                        .keyboardType(.decimalPad)
-                        .font(.jakarta(Self.amountFontSize(for: amount), .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(type == .income ? theme.income : theme.ink)
-                        .fixedSize()
-                        .focused($focusedField, equals: .amount)
-                        .accessibilityLabel("Amount in baht")
+                Button { openCalculator(.total) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text("฿").font(.jakarta(34, .bold)).foregroundStyle(theme.muted)
+                        Text(amount.isEmpty ? "0" : amount)
+                            .font(.jakarta(Self.amountFontSize(for: amount), .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(amount.isEmpty ? theme.muted : type == .income ? theme.income : theme.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                        if calculatorTarget == .total { caret(height: Self.amountFontSize(for: amount) * 0.75, width: 3) }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity)
+                .buttonStyle(PressableStyle())
+                .accessibilityLabel("Amount in baht")
+                .accessibilityValue(amount.isEmpty ? "0" : amount)
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .motion(Motion.snappy, value: Self.amountFontSize(for: amount))
+                formulaResult(of: amount, size: 15)
                 HStack(spacing: 6) {
                     Button { showDatePicker = true } label: {
                         Label(dateFormatted, systemImage: "calendar")
@@ -264,6 +314,7 @@ struct AddTransactionView: View {
                 }
             }
             .frame(maxWidth: .infinity)
+            .motion(Motion.snappy, value: AmountFormula.isFormula(amount))
         }
     }
 
@@ -420,8 +471,8 @@ struct AddTransactionView: View {
     // MARK: Split items
 
     private var subTransactionsSection: some View {
-        let total = Double(amount) ?? 0
-        let used = draftSubTransactions.reduce(0.0) { $0 + (Double($1.amount) ?? 0) }
+        let total = amountValue ?? 0
+        let used = draftSubTransactions.reduce(0.0) { $0 + ($1.value ?? 0) }
         return BezelShell {
             VStack(spacing: 0) {
                 HStack {
@@ -440,6 +491,7 @@ struct AddTransactionView: View {
                 VStack(spacing: 0) {
                     ForEach($draftSubTransactions) { $draft in
                         subRow($draft)
+                            .id(draft.id)
                             .overlay(alignment: .bottom) { Rectangle().fill(theme.line).frame(height: 1) }
                             .liftTransition()
                     }
@@ -497,6 +549,7 @@ struct AddTransactionView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 TextField("Note...", text: draft.note)
+                    .focused($focusedField, equals: .subNote(draft.wrappedValue.id))
                     .font(.jakarta(14, .medium))
                     .foregroundStyle(theme.ink)
                 DatePicker(
@@ -513,15 +566,27 @@ struct AddTransactionView: View {
                 .opacity(draft.wrappedValue.date == nil ? 0.5 : 1)
             }
 
-            TextField("0", text: draft.amount)
-                .keyboardType(.decimalPad)
-                .focused($focusedField, equals: .subAmount(draft.wrappedValue.id))
-                .multilineTextAlignment(.trailing)
-                .frame(width: 70)
-                .font(.jakarta(14, .bold))
-                .monospacedDigit()
-                .foregroundStyle(theme.ink)
-                .onChange(of: draft.wrappedValue.amount) { handleDraftChange() }
+            Button { openCalculator(.item(draft.wrappedValue.id)) } label: {
+                VStack(alignment: .trailing, spacing: 0) {
+                    HStack(spacing: 1) {
+                        Text(draft.wrappedValue.amount.isEmpty ? "0" : draft.wrappedValue.amount)
+                            .font(.jakarta(14, .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(draft.wrappedValue.amount.isEmpty ? theme.muted : theme.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        if calculatorTarget == .item(draft.wrappedValue.id) { caret(height: 16, width: 2) }
+                    }
+                    formulaResult(of: draft.wrappedValue.amount, size: 11)
+                }
+                .frame(width: 80, alignment: .trailing)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityLabel("Item amount in baht")
+            .accessibilityValue(draft.wrappedValue.amount.isEmpty ? "0" : draft.wrappedValue.amount)
+            .onChange(of: draft.wrappedValue.amount) { handleDraftChange() }
 
             // A whole-transaction flag already covers every item.
             if reimbursement == nil {
@@ -579,7 +644,7 @@ struct AddTransactionView: View {
                 .toggleStyle(PillSwitchStyle())
                 .padding(.vertical, 12)
 
-                if isAnnual, let amtValue = Double(amount), amtValue > 0 {
+                if isAnnual, let amtValue = amountValue, amtValue > 0 {
                     Text("฿\(amtValue.formattedCurrency) จะแสดงเต็มจำนวนในเดือนที่จ่าย และนับเป็น ≈ ฿\(Int(amtValue / 12).formattedWithSeparator)/เดือน ใน Analytics")
                         .font(.jakarta(12))
                         .foregroundStyle(theme.accentText)
@@ -807,9 +872,48 @@ struct AddTransactionView: View {
 
     // MARK: - Logic
 
+    /// What the amount field works out to; it may hold a formula like "120+85×2".
+    private var amountValue: Double? { AmountFormula.evaluate(amount) }
+
+    /// The text the keypad edits: the total, or one split item's amount.
+    private var calculatorText: Binding<String> {
+        Binding(
+            get: {
+                guard case .item(let id) = calculatorTarget else { return amount }
+                return draftSubTransactions.first { $0.id == id }?.amount ?? ""
+            },
+            set: { text in
+                guard case .item(let id) = calculatorTarget else { amount = text; return }
+                if let index = draftSubTransactions.firstIndex(where: { $0.id == id }) {
+                    draftSubTransactions[index].amount = text
+                }
+            }
+        )
+    }
+
+    private func openCalculator(_ target: CalculatorTarget) {
+        focusedField = nil
+        settleFormula()
+        withMotion { calculatorTarget = target }
+    }
+
+    private func closeCalculator() {
+        settleFormula()
+        withMotion { calculatorTarget = nil }
+    }
+
+    /// Turns a formula in the amount being typed into the number it works out to.
+    private func settleFormula() {
+        guard calculatorTarget != nil else { return }
+        let text = calculatorText
+        if AmountFormula.isFormula(text.wrappedValue), let value = AmountFormula.evaluate(text.wrappedValue) {
+            text.wrappedValue = AmountFormula.format(value)
+        }
+    }
+
     private var remainingAmount: Double {
-        let total = Double(amount) ?? 0.0
-        let currentUsed = draftSubTransactions.reduce(0.0) { $0 + (Double($1.amount) ?? 0.0) }
+        let total = amountValue ?? 0.0
+        let currentUsed = draftSubTransactions.reduce(0.0) { $0 + ($1.value ?? 0.0) }
         return max(0, total - currentUsed)
     }
 
@@ -818,8 +922,8 @@ struct AddTransactionView: View {
             // Clear error
             subTransactionError = nil
 
-            let mainTotal = Double(amount) ?? 0.0
-            let currentUsed = draftSubTransactions.reduce(0.0) { $0 + (Double($1.amount) ?? 0.0) }
+            let mainTotal = amountValue ?? 0.0
+            let currentUsed = draftSubTransactions.reduce(0.0) { $0 + ($1.value ?? 0.0) }
 
             // 1. Cleanup: If we meet or exceed total, remove trailing empty row
             if currentUsed >= mainTotal {
@@ -830,7 +934,7 @@ struct AddTransactionView: View {
 
             // 2. Append: If we have room, and the last row is Valid/Filled, append new
             if currentUsed < mainTotal {
-                if let last = draftSubTransactions.last, let val = Double(last.amount), val > 0 {
+                if let last = draftSubTransactions.last, let val = last.value, val > 0 {
                     draftSubTransactions.append(DraftSubTransaction())
                 }
             }
@@ -848,9 +952,9 @@ struct AddTransactionView: View {
         withMotion {
             // If last row is empty, fill it. Else append.
             if let idx = draftSubTransactions.indices.last, draftSubTransactions[idx].amount.isEmpty {
-                draftSubTransactions[idx].amount = String(remainder)
+                draftSubTransactions[idx].amount = AmountFormula.format(remainder)
             } else {
-                draftSubTransactions.append(DraftSubTransaction(amount: String(remainder)))
+                draftSubTransactions.append(DraftSubTransaction(amount: AmountFormula.format(remainder)))
             }
         }
     }
@@ -883,7 +987,7 @@ struct AddTransactionView: View {
                         return
                     }
                     let total = results.reduce(0.0) { $0 + $1.amount }
-                    if (Double(amount) ?? 0) == 0 {
+                    if (amountValue ?? 0) == 0 {
                         amount = total == total.rounded(.towardZero) ? String(Int(total)) : String(total)
                     }
                     withMotion {
@@ -930,7 +1034,7 @@ struct AddTransactionView: View {
             }
             // Only add empty row if there is remaining amount
             let subTotal = subs.reduce(0) { $0 + $1.amount }
-            if subTotal < (Double(amount) ?? 0.0) {
+            if subTotal < (amountValue ?? 0.0) {
                 draftSubTransactions.append(DraftSubTransaction())
             }
         } else {
@@ -939,12 +1043,12 @@ struct AddTransactionView: View {
     }
 
     private func saveTransaction() {
-        guard let amountValue = Double(amount) else { return }
+        guard let amountValue else { return }
 
         // Convert drafts to SubTransactions
         let finalSubs: [SubTransaction]? = {
             let valid = draftSubTransactions.compactMap { draft -> SubTransaction? in
-                guard let val = Double(draft.amount), val > 0 else { return nil }
+                guard let val = draft.value, val > 0 else { return nil }
                 return SubTransaction(amount: val, categoryId: draft.category, note: draft.note, date: draft.date,
                                       reimbursement: draft.reimbursement, isReimbursed: draft.reimbursement != nil && draft.isReimbursed)
             }
@@ -1179,19 +1283,16 @@ private struct PasteListSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(theme.bg)
-            .toolbar(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Button("Done") { focused = false }
-                    Spacer()
-                    Button("Read with Gemini") {
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if focused {
+                    KeyboardBar(title: "Read with Gemini", systemImage: "sparkles", isDisabled: isParsing || isEmpty,
+                                onDone: { focused = false }) {
                         focused = false
                         onRead()
                     }
-                    .fontWeight(.bold)
-                    .disabled(isParsing || isEmpty)
                 }
             }
+            .toolbar(.hidden, for: .navigationBar)
             .task {
                 // Focus once the zoom-in has landed; focusing mid-transition is dropped.
                 try? await Task.sleep(for: .milliseconds(500))
