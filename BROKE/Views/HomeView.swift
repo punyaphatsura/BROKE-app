@@ -134,7 +134,9 @@ struct HomeView: View {
                     .motion(Motion.snappy, value: showStickyHeader)
             }
             .onScrollGeometryChange(for: CGFloat.self) { geo in
-                geo.contentOffset.y
+                // Measured from the content top, so the sticky header's own inset can't move it: contentOffset
+                // alone drops by the inset when the header shows, which re-hid it in an endless loop.
+                geo.contentOffset.y + geo.contentInsets.top
             } action: { _, newOffset in
                 scrollOffset = newOffset
                 updateStickyHeaderFromPositions()
@@ -307,7 +309,7 @@ struct HomeView: View {
                             .padding(.top, 8)
                     }
                 }
-                .padding(20)
+                .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(ThemeTexture())
                 .bezelCore()
