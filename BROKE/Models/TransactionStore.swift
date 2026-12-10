@@ -125,7 +125,14 @@ class TransactionStore: ObservableObject {
             return components.month == month && components.year == year
         }.sorted { $0.date > $1.date }
     }
-    
+
+    /// Puts one month's transactions in `transactions`. Skips the write when nothing changed: every write
+    /// re-renders all screens watching the store, and Insights rebuilds its charts on each one.
+    func showMonth(_ month: Int, year: Int) {
+        let monthTransactions = getTransactions(byMonth: month, year: year)
+        if monthTransactions != transactions { transactions = monthTransactions }
+    }
+
     func getAllTransactions() -> [Transaction] {
         return allTransactions
     }

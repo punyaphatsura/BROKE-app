@@ -11,7 +11,13 @@ class ImageHashManager {
     // Queue for thread-safe access
     private let queue = DispatchQueue(label: "com.meowjod.imagehashmanager", attributes: .concurrent)
     
-    private init() {}
+    /// In-memory copy of the stored asset IDs. Home checks every slip photo on each appear, and reloading
+    /// the stored list per photo made that quadratic (a visible freeze with hundreds of slips).
+    private var processedAssetIds: Set<String>
+
+    private init() {
+        processedAssetIds = Set(UserDefaults.standard.array(forKey: processedAssetIdsKey) as? [String] ?? [])
+    }
     
     // MARK: - Image Hashing (Legacy / Non-Asset)
     func computeHash(for image: UIImage) -> String? {
@@ -39,19 +45,19 @@ class ImageHashManager {
     }
     
     // MARK: - PHAsset ID Tracking
-    func isProcessed(asset: PHAsset) -> Bool {
-        return queue.sync {
-            let processedIds = getProcessedAssetIds()
-            return processedIds.contains(asset.localIdentifier)
-        }
+    func isProcessed(asset: PHAsset) -> Bool { isProcessed(assetId: asset.localIdentifier) }
+
+    func isProcessed(assetId: String) -> Bool {
+        return queue.sync { processedAssetIds.contains(assetId) }
     }
     
-    func markAsProcessed(asset: PHAsset) {
+    func markAsProcessed(asset: PHAsset) { markAsProcessed(assetId: asset.localIdentifier) }
+
+    func markAsProcessed(assetId: String) {
         queue.async(flags: .barrier) { [weak self] in
             guard let self = self else { return }
-            var processedIds = self.getProcessedAssetIds()
-            processedIds.insert(asset.localIdentifier)
-            self.saveProcessedAssetIds(processedIds)
+            self.processedAssetIds.insert(assetId)
+            self.saveProcessedAssetIds(self.processedAssetIds)
         }
     }
     
@@ -68,13 +74,6 @@ class ImageHashManager {
         UserDefaults.standard.set(Array(hashes), forKey: processedHashesKey)
     }
     
-    private func getProcessedAssetIds() -> Set<String> {
-        guard let array = UserDefaults.standard.array(forKey: processedAssetIdsKey) as? [String] else {
-            return []
-        }
-        return Set(array)
-    }
-    
     private func saveProcessedAssetIds(_ ids: Set<String>) {
         UserDefaults.standard.set(Array(ids), forKey: processedAssetIdsKey)
     }
@@ -84,6 +83,7 @@ class ImageHashManager {
         queue.async(flags: .barrier) { [weak self] in
             UserDefaults.standard.removeObject(forKey: self?.processedHashesKey ?? "")
             UserDefaults.standard.removeObject(forKey: self?.processedAssetIdsKey ?? "")
+            self?.processedAssetIds = []
         }
     }
 }

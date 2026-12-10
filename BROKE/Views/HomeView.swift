@@ -527,7 +527,7 @@ struct HomeView: View {
     }
 
     private func updateTransactionsList() {
-        transactionStore.transactions = viewModel.getTransactions(from: transactionStore)
+        transactionStore.showMonth(viewModel.currentMonth, year: viewModel.currentYear)
     }
 
     private func saveTransactionFromSlip(_ slipData: SlipData) {
