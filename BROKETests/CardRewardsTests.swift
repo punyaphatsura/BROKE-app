@@ -35,6 +35,16 @@ private func spend(_ card: CreditCard, _ amount: Double, _ date: Date,
     CardRewards.CardSpendItem(cardId: card.id, amount: amount, spendCategory: category, merchant: merchant, date: date)
 }
 
+private func rank(_ cards: [CreditCard], _ rules: [CardRule], caps: [CapGroup] = [],
+                  earned: [String: Double] = [:]) -> [CardRewards.CategoryRecommendation] {
+    CardRewards.rank(cards: cards, rules: rules, capGroups: caps, usage: CardRewards.CapUsage(earned: earned, asOf: nil),
+                     date: day(2026, 12, 10), calendar: bangkok)
+}
+
+private func row(_ recs: [CardRewards.CategoryRecommendation], _ id: String) -> CardRewards.CategoryRecommendation? {
+    recs.first { $0.id == id }
+}
+
 struct CardRewardsTests {
 
     // MARK: spends(from:)
@@ -292,5 +302,137 @@ struct CardRewardsTests {
         let empty = CardRewards.usage(cards: [active], rules: [], capGroups: [], spends: [],
                                       now: day(2026, 12, 10), calendar: bangkok)
         #expect(empty.asOf == nil)
+    }
+
+    // MARK: rank
+
+    @Test func rank_picksHighestRate() {
+        let a = card(), b = card()
+        let aDining = rule(a, .base, .dining, cashback: 1)
+        let aFuel = rule(a, .base, .fuel, cashback: 2)
+        let bDining = rule(b, .promo, .dining, cashback: 3)
+        let recs = rank([a, b], [aDining, aFuel, bDining])
+        #expect(recs.map(\.id) == ["dining", "fuel"])
+        let dining = row(recs, "dining")
+        #expect(dining?.options.map(\.card.id) == [b.id, a.id])
+        #expect(dining?.options.map(\.rule) == [bDining, aDining])
+        #expect(dining?.options.map(\.ratePercent) == [3, 1])
+        #expect(dining?.lowerTier == nil)
+        #expect(dining?.minSpendForTop == nil)
+    }
+
+    @Test func rank_pointsVsCashback() {
+        var p = card()
+        p.pointValueTHB = 0.02
+        let c = card()
+        var points = rule(p, .base, .dining, cashback: 0)
+        points.reward = .pointsPerTHB(2)
+        let cashback = rule(c, .base, .dining, cashback: 3)
+        let options = row(rank([c, p], [cashback, points]), "dining")?.options ?? []
+        #expect(options.map(\.card.id) == [p.id, c.id])
+        #expect(abs((options.first?.ratePercent ?? 0) - 4) < 1e-9)
+    }
+
+    @Test func rank_pointsWithoutPointValue_isSkipped() {
+        let p = card(), c = card()
+        var points = rule(p, .base, .dining, cashback: 0)
+        points.reward = .pointsPerTHB(5)
+        let cashback = rule(c, .base, .dining, cashback: 1)
+        let options = row(rank([p, c], [points, cashback]), "dining")?.options ?? []
+        #expect(options.map(\.card.id) == [c.id])
+    }
+
+    @Test func rank_capExhausted_fallsBackToBase() {
+        let c = card()
+        let base = rule(c, .base, .dining, cashback: 1)
+        let promo = rule(c, .promo, .dining, cashback: 5, group: "g")
+        let caps = [CapGroup(id: "g", cardId: c.id, rewardCapTHB: 100)]
+        // 99.998 is within half a satang of the cap, so `isExhausted` counts it as used up.
+        let option = row(rank([c], [base, promo], caps: caps, earned: ["g": 99.998]), "dining")?.options.first
+        #expect(option?.rule == base)
+        #expect(option?.ratePercent == 1)
+        #expect(option?.capLeftTHB == nil)
+        let open = row(rank([c], [base, promo], caps: caps, earned: ["g": 40]), "dining")?.options.first
+        #expect(open?.rule == promo)
+        #expect(open?.capLeftTHB == 60)
+    }
+
+    @Test func rank_tieBrokenByCapLeft() {
+        let a = card(), b = card(), u = card(), u2 = card()
+        let rules = [rule(a, .promo, .dining, cashback: 5, group: "ga"), rule(b, .promo, .dining, cashback: 5, group: "gb"),
+                     rule(u, .promo, .dining, cashback: 5), rule(u2, .promo, .dining, cashback: 5)]
+        let caps = [CapGroup(id: "ga", cardId: a.id, rewardCapTHB: 100), CapGroup(id: "gb", cardId: b.id, rewardCapTHB: 100)]
+        let options = row(rank([a, b, u, u2], rules, caps: caps, earned: ["ga": 80, "gb": 10]), "dining")?.options ?? []
+        // Uncapped counts as unlimited; equal options keep the `cards` order.
+        #expect(options.map(\.card.id) == [u.id, u2.id, b.id, a.id])
+        #expect(options.map(\.capLeftTHB) == [nil, nil, 90, 20])
+    }
+
+    @Test func rank_minSpendTier() {
+        let a = card(), b = card()
+        let promo = rule(a, .promo, .dining, cashback: 5, minSpend: 1000)
+        let base = rule(b, .base, .dining, cashback: 2)
+        let dining = row(rank([a, b], [promo, base]), "dining")
+        #expect(dining?.options.first?.rule == promo)
+        #expect(dining?.options.first?.ratePercent == 5)
+        #expect(dining?.lowerTier?.rule == base)
+        #expect(dining?.lowerTier?.ratePercent == 2)
+        #expect(dining?.minSpendForTop == 1000)
+    }
+
+    @Test func rank_expiredPromoIgnored() {
+        let c = card()
+        let base = rule(c, .base, .online, cashback: 1)
+        let expired = rule(c, .promo, .online, cashback: 10, validTo: day(2026, 12, 9, 0))
+        let expiredShopee = rule(c, .promo, .online, cashback: 15, merchants: ["Shopee"], validTo: day(2026, 12, 9, 0))
+        let recs = rank([c], [base, expired, expiredShopee])
+        #expect(recs.map(\.id) == ["online"])
+        #expect(row(recs, "online")?.options.map(\.rule) == [base])
+    }
+
+    @Test func rank_merchantPromoGetsOwnRow() {
+        let a = card(), b = card()
+        let aBase = rule(a, .base, .online, cashback: 1)
+        let shopee = rule(a, .promo, .online, cashback: 10, merchants: ["Shopee", "ช้อปปี้"])
+        let bBase = rule(b, .base, .online, cashback: 2)
+        let recs = rank([a, b], [aBase, shopee, bBase])
+        let merchantId = "merchant:\(shopee.id.uuidString)"
+        #expect(recs.map(\.id) == [merchantId, "online"])
+        let merchantRow = row(recs, merchantId)
+        #expect(merchantRow?.spendCategory == .online)
+        #expect(merchantRow?.merchants == ["Shopee", "ช้อปปี้"])
+        #expect(merchantRow?.options.map(\.rule) == [shopee, bBase])
+        #expect(row(recs, "online")?.options.map(\.rule) == [bBase, aBase])
+        #expect(row(recs, "online")?.merchants == [])
+    }
+
+    @Test func rank_capLeftNeverNegative() {
+        let s = card(), t = card()
+        let sBase = rule(s, .base, .dining, cashback: 1, group: "sb")
+        let sPromo = rule(s, .promo, .dining, cashback: 4, stacks: true, group: "sg")
+        let tBase = rule(t, .base, .dining, cashback: 2)
+        let tPromo = rule(t, .promo, .dining, cashback: 8, group: "tg")
+        let caps = [CapGroup(id: "sb", cardId: s.id, rewardCapTHB: 100), CapGroup(id: "sg", cardId: s.id, rewardCapTHB: 50),
+                    CapGroup(id: "tg", cardId: t.id, rewardCapTHB: 10)]
+        // "tg" is past its cap (e.g. the cap was lowered after spending).
+        let recs = rank([s, t], [sBase, sPromo, tBase, tPromo], caps: caps, earned: ["sb": 30, "sg": 45, "tg": 12])
+        let options = row(recs, "dining")?.options ?? []
+        #expect(options.map(\.rule) == [sPromo, tBase])
+        #expect(options.map(\.ratePercent) == [5, 2])
+        #expect(options.map(\.capLeftTHB) == [5, nil])
+        #expect(recs.flatMap(\.options).allSatisfy { ($0.capLeftTHB ?? 0) >= 0 })
+    }
+
+    @Test func infoRules_returnedSeparately_notRanked() {
+        let c = card()
+        let base = rule(c, .base, .dining, cashback: 1)
+        let info = rule(c, .info, .dining, cashback: 20)
+        let pendingInfo = rule(c, .info, .dining, cashback: 20, status: .pendingReview)
+        let expiredInfo = rule(c, .info, .dining, cashback: 20, validTo: day(2026, 12, 9, 0))
+        let rules = [base, info, pendingInfo, expiredInfo]
+        #expect(CardRewards.infoRules(rules, date: day(2026, 12, 10), calendar: bangkok) == [info])
+        let recs = rank([c], rules)
+        #expect(recs.map(\.id) == ["dining"])
+        #expect(recs.flatMap(\.options).map(\.rule) == [base])
     }
 }

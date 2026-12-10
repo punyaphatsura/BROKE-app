@@ -147,4 +147,98 @@ enum CardRewards {
         }
         return CapUsage(earned: earned, asOf: spends.map(\.date).max())
     }
+
+    // MARK: Ranking
+
+    struct CardOption: Equatable {
+        let card: CreditCard
+        /// The rule that wins; when it stacks, the base rule also pays.
+        let rule: CardRule
+        /// Includes the stacked base rate.
+        let ratePercent: Double
+        /// Smallest reward left over the rule's group (and the stacked base's group), never below 0; `nil` when uncapped.
+        let capLeftTHB: Double?
+    }
+
+    struct CategoryRecommendation: Identifiable, Equatable {
+        /// `spendCategory.rawValue`, or `"merchant:<rule id>"` for a merchant-promo row.
+        let id: String
+        let spendCategory: SpendCategory
+        /// The promo's merchants for a merchant-promo row; `[]` for a category row.
+        let merchants: [String]
+        let options: [CardOption]
+        let lowerTier: CardOption?
+        let minSpendForTop: Double?
+    }
+
+    /// One row per `SpendCategory` with at least one option, plus one per merchant promo that can pay today
+    /// (approved, active card, valid on `date`, has a rate, cap not used up), sorted by best rate descending.
+    /// Each active card contributes its best option from `applicableRules` on a probe spend of unlimited amount
+    /// (merchant `""`, or the promo's first merchant). Options: rate desc, then cap left desc (`nil` = ∞), then
+    /// `cards` order. When the top option's rule has `minSpendPerTxn`, `lowerTier` is the best option for a
+    /// 0฿ probe and `minSpendForTop` is that minimum.
+    static func rank(cards: [CreditCard], rules: [CardRule], capGroups: [CapGroup], usage: CapUsage, date: Date,
+                     calendar: Calendar = .current) -> [CategoryRecommendation] {
+        let caps = Dictionary(capGroups.map { ($0.id, $0.rewardCapTHB) }, uniquingKeysWith: { first, _ in first })
+        let exhausted = Set(caps.filter { isExhausted(earned: usage.earned[$0.key] ?? 0, cap: $0.value) }.keys)
+        let active = cards.filter(\.isActive)
+
+        func options(_ category: SpendCategory, merchant: String, amount: Double) -> [CardOption] {
+            let found = active.compactMap { card -> CardOption? in
+                let probe = CardSpendItem(cardId: card.id, amount: amount, spendCategory: category,
+                                          merchant: merchant, date: date)
+                let paying = applicableRules(for: probe, card: card, rules: rules, exhausted: exhausted, calendar: calendar)
+                guard let top = paying.first else { return nil }
+                let left = paying.compactMap { rule -> Double? in
+                    guard let group = rule.capGroupId, let cap = caps[group] else { return nil }
+                    let earned = usage.earned[group] ?? 0
+                    return isExhausted(earned: earned, cap: cap) ? 0 : max(0, cap - earned)
+                }.min()
+                let rate = paying.compactMap { ratePercent($0, card: card) }.reduce(0, +)
+                return CardOption(card: card, rule: top, ratePercent: rate, capLeftTHB: left)
+            }
+            return stableSorted(found) { a, b in
+                a.ratePercent != b.ratePercent
+                    ? a.ratePercent > b.ratePercent
+                    : (a.capLeftTHB ?? .infinity) > (b.capLeftTHB ?? .infinity)
+            }
+        }
+
+        func recommendation(id: String, category: SpendCategory, merchants: [String]) -> CategoryRecommendation? {
+            let merchant = merchants.first ?? ""
+            let ranked = options(category, merchant: merchant, amount: .greatestFiniteMagnitude)
+            guard let top = ranked.first else { return nil }
+            let minSpend = top.rule.minSpendPerTxn
+            return CategoryRecommendation(
+                id: id, spendCategory: category, merchants: merchants, options: ranked,
+                lowerTier: minSpend == nil ? nil : options(category, merchant: merchant, amount: 0).first,
+                minSpendForTop: minSpend)
+        }
+
+        let merchantPromos = rules.filter { rule in
+            guard rule.kind == .promo, !rule.merchants.isEmpty, rule.status == .approved,
+                  let card = active.first(where: { $0.id == rule.cardId }),
+                  ratePercent(rule, card: card) != nil,
+                  isValid(rule, on: date, calendar: calendar) else { return false }
+            return !(rule.capGroupId.map(exhausted.contains) ?? false)
+        }
+        let rows = SpendCategory.allCases.compactMap {
+            recommendation(id: $0.rawValue, category: $0, merchants: [])
+        } + merchantPromos.compactMap {
+            recommendation(id: "merchant:\($0.id.uuidString)", category: $0.spendCategory, merchants: $0.merchants)
+        }
+        return stableSorted(rows) { ($0.options.first?.ratePercent ?? 0) > ($1.options.first?.ratePercent ?? 0) }
+    }
+
+    /// Approved `.info` rules valid on `date`: shown as notes, never ranked.
+    static func infoRules(_ rules: [CardRule], date: Date, calendar: Calendar = .current) -> [CardRule] {
+        rules.filter { $0.status == .approved && $0.kind == .info && isValid($0, on: date, calendar: calendar) }
+    }
+
+    /// Sorts by `isBefore`, keeping the input order for items it treats as equal.
+    private static func stableSorted<T>(_ items: [T], by isBefore: (T, T) -> Bool) -> [T] {
+        items.enumerated().sorted { a, b in
+            isBefore(a.element, b.element) || (!isBefore(b.element, a.element) && a.offset < b.offset)
+        }.map(\.element)
+    }
 }
