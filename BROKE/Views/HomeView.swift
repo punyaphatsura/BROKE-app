@@ -25,6 +25,10 @@ struct HomeView: View {
     @State private var stickyDate: Date = Date()
     @State private var stickyExpense: Double = 0
     @State private var stickyIncome: Double = 0
+    @State private var stickyPillHeight: CGFloat = 0
+    /// Space kept above the list while the pill shows, and the pill's gap from the top of that space.
+    private let stickySpace: CGFloat = 64
+    private let stickyPillTop: CGFloat = 4
     @State private var transactionContentPositions: [UUID: CGFloat] = [:]
     @State private var scrollOffset: CGFloat = 0
     @State private var monthForward = true
@@ -130,7 +134,7 @@ struct HomeView: View {
             }
             // Reserve space equal to the sticky header height so it never covers a row
             .safeAreaInset(edge: .top, spacing: 0) {
-                Color.clear.frame(height: showStickyHeader ? 64 : 0)
+                Color.clear.frame(height: showStickyHeader ? stickySpace : 0)
                     .motion(Motion.snappy, value: showStickyHeader)
             }
             .onScrollGeometryChange(for: CGFloat.self) { geo in
@@ -192,8 +196,9 @@ struct HomeView: View {
                 cumulativeExpense: stickyExpense,
                 cumulativeIncome: stickyIncome
             )
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stickyPillHeight = $0 }
             .padding(.horizontal, 12)
-            .padding(.top, 4)
+            .padding(.top, stickyPillTop)
             .opacity(showStickyHeader ? 1 : 0)
             .offset(y: showStickyHeader || reduceMotion ? 0 : -24)
             .motion(Motion.snappy, value: showStickyHeader)
@@ -576,7 +581,9 @@ struct HomeView: View {
         }
         guard !transactionContentPositions.isEmpty else { return }
 
-        guard let txnId = Self.stickyRow(positions: transactionContentPositions, scrollOffset: scrollOffset,
+        // scrollOffset is the content y at the bottom of the space kept for the pill; the pill ends a little above it.
+        let barBottom = scrollOffset - (stickySpace - stickyPillTop - stickyPillHeight)
+        guard let txnId = Self.stickyRow(positions: transactionContentPositions, barBottom: barBottom,
                                          inMonth: Set(cumExpenseCache.keys)) else { return }
 
         let date = sectionDateCache[txnId] ?? stickyDate
@@ -591,15 +598,13 @@ struct HomeView: View {
         stickyIncome = income
     }
 
-    /// The row whose running totals the sticky header shows: the first row below the header.
-    static func stickyRow(positions: [UUID: CGFloat], scrollOffset: CGFloat, inMonth: Set<UUID>) -> UUID? {
-        // Transaction positions include the section header height (~55pt) above each
-        // section's first row. Subtracting that offset makes the accumulation update
-        // when the section header leaves the screen — matching the timing users expect.
+    /// The row whose running totals the sticky header shows: the first row whose top edge hasn't reached the
+    /// bottom of the pill (`barBottom`, in the "homeContent" space).
+    static func stickyRow(positions: [UUID: CGFloat], barBottom: CGFloat, inMonth: Set<UUID>) -> UUID? {
         // Only this month's rows: a row from the month you just left has no running totals and would show ฿0.
         let rows = positions.filter { inMonth.contains($0.key) }
         let candidate = rows
-            .filter { $0.value >= scrollOffset + 55 }
+            .filter { $0.value >= barBottom }
             .min { $0.value < $1.value }
             ?? rows.max { $0.value < $1.value }
         return candidate?.key
