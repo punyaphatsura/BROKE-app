@@ -201,17 +201,22 @@ struct CardPromoListView: View {
 
     @ViewBuilder
     private func sources(_ info: CardFetchInfo) -> some View {
-        let links = info.sources.compactMap { source -> (host: String, url: URL)? in
-            guard let url = URL(string: source.uri), let host = url.host else { return nil }
-            return (host.hasPrefix("www.") ? String(host.dropFirst(4)) : host, url)
+        // Grounding puts the domain in `title`; `uri` is a redirect. One chip per label, first kept.
+        var seen = Set<String>()
+        let links = info.sources.compactMap { source -> (label: String, url: URL)? in
+            guard let url = URL(string: source.uri) else { return nil }
+            let host = url.host ?? ""
+            let label = source.title.isEmpty ? (host.hasPrefix("www.") ? String(host.dropFirst(4)) : host) : source.title
+            guard !label.isEmpty, seen.insert(label).inserted else { return nil }
+            return (label, url)
         }
         if !links.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     Text("ที่มา").font(.jakarta(12.5)).foregroundStyle(theme.muted)
-                    ForEach(links.indices, id: \.self) { i in
-                        Link(destination: links[i].url) {
-                            Text(links[i].host)
+                    ForEach(links, id: \.label) { link in
+                        Link(destination: link.url) {
+                            Text(link.label)
                                 .font(.jakarta(12.5))
                                 .foregroundStyle(theme.accentText)
                                 .padding(.horizontal, 10)
