@@ -207,4 +207,16 @@ struct CardStoreTests {
         #expect(store.cards[0].statementDay == 10)
         #expect(store.cards[0].pointValueTHB == 0.5)
     }
+
+    @Test func applyReview_duplicateBaseNotApproved_stillKeptWhenNewBaseApproved() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let dining = rule(a, .base, .dining, status: .approved)
+        let other = rule(a, .base, .other, status: .approved)
+        store.rules = [dining, other]
+        let dupBase = rule(a, .base, .dining), online = rule(a, .base, .online)
+        store.applyReview(PromoFetch(cardId: a, rules: [dupBase, online], capGroups: [], statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil),
+                          approvedIds: [online.id], applyCardFields: false, now: now)
+        #expect(Set(store.rules.map(\.id)) == [dining.id, online.id])
+    }
 }

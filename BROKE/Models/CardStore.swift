@@ -126,7 +126,7 @@ final class CardStore: ObservableObject {
         for var rule in fetch.rules where rule.cardId == cardId {
             let dups = approvedDuplicates(of: rule, calendar: calendar)
             if !dups.isEmpty {
-                if rule.kind == .base, approvedIds.contains(rule.id) { keptBaseIds.formUnion(dups.map(\.id)) }
+                if rule.kind == .base { keptBaseIds.formUnion(dups.map(\.id)) }
                 continue
             }
             if approvedIds.contains(rule.id) {
