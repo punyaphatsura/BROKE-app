@@ -164,9 +164,21 @@ struct CardStoreTests {
         let unknownCat = rule(a, .promo, .other)
         var f = fetch(a, [ok, noRate, unknownCat])
         f.unknownCategoryRuleIds = [unknownCat.id]
+        let unknownKind = rule(a, .promo, .grocery)
+        f.rules.append(unknownKind)
+        f.unknownKindRuleIds = [unknownKind.id]
         store.applyFetch(f, month: "2026-12", now: now)
         #expect(store.rules.map(\.id) == [ok.id])
         #expect(store.rules[0].status == .approved)
+    }
+
+    @Test func applyFetch_duplicatesWithinFetch_storedOnce() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let first = rule(a, .promo, .dining, merchants: ["Grab"], validTo: tomorrow)
+        let twin = rule(a, .promo, .dining, merchants: ["grab"], validTo: tomorrow)
+        store.applyFetch(fetch(a, [first, twin]), month: "2026-12", now: now)
+        #expect(store.rules.map(\.id) == [first.id])
     }
 
     @Test func applyFetch_duplicateOfHidden_staysHidden() {
@@ -238,6 +250,7 @@ struct CardStoreTests {
         let store = CardStore(defaults: defaults)
         #expect(store.cards.allSatisfy { store.fetchInfo[$0.id]?.month == "2026-12" })
         #expect(defaults.string(forKey: "cardPromoLastRefreshMonth") == nil)
+        #expect(CardStore(defaults: defaults).fetchInfo == store.fetchInfo)
     }
 
     // MARK: hide / list

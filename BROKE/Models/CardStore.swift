@@ -106,9 +106,9 @@ final class CardStore: ObservableObject {
     var approvedRules: [CardRule] { rules.filter { $0.status == .approved } }
 
     /// Same card, kind, category, merchants (case-insensitive set) and validTo day as an approved or hidden rule.
-    private func duplicates(of rule: CardRule, calendar: Calendar) -> [CardRule] {
+    private func duplicates(of rule: CardRule, among pool: [CardRule], calendar: Calendar) -> [CardRule] {
         let merchants = Set(rule.merchants.map(CreditCard.normalize))
-        return rules.filter { old in
+        return pool.filter { old in
             old.cardId == rule.cardId && old.kind == rule.kind
                 && old.spendCategory == rule.spendCategory
                 && Set(old.merchants.map(CreditCard.normalize)) == merchants
@@ -133,14 +133,14 @@ final class CardStore: ObservableObject {
             guard rule.cardId == cardId, rule.kind != .base, let to = rule.validTo else { return false }
             return calendar.startOfDay(for: to) < today
         }
-        // Duplicates are judged against stored rules before this fetch's additions.
+        // Duplicates are judged against stored rules plus what this fetch already added, keeping the first.
         var added: [CardRule] = []
         var keptBaseIds = Set<UUID>()
         for var rule in fetch.rules where rule.cardId == cardId {
             if CardPromoService.validationIssue(rule,
                                                 unknownCategory: fetch.unknownCategoryRuleIds.contains(rule.id),
                                                 unknownKind: fetch.unknownKindRuleIds.contains(rule.id)) != nil { continue }
-            let dups = duplicates(of: rule, calendar: calendar)
+            let dups = duplicates(of: rule, among: rules + added, calendar: calendar)
             if !dups.isEmpty {
                 if rule.kind == .base { keptBaseIds.formUnion(dups.map(\.id)) }
                 continue
