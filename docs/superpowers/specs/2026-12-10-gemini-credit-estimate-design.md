@@ -26,7 +26,7 @@ Usage outside this app (AI Studio playground, other apps on the same key) is inv
   - *My call:* a top-up adds to the current estimate. It does not reset it.
 - **Counted calls.** Only successful calls are counted. Failed calls (401/429) are not billed, so they are not counted.
   Two kinds, each with its own editable average cost:
-  - **Promo fetch:** one grounded call per card. Default = the value measured in Task 13.
+  - **Promo fetch:** one grounded call per card. Default 0.3฿, measured 2026-12-10 from AI Studio (about 4.58฿ spent on about 15 card fetches).
   - **Slip / text parse:** each successful Gemini slip scan or sub-transaction text parse. Default 0.2฿ until measured.
   - *My call:* both averages are editable in the same Settings screen, so the owner can recalibrate after checking AI Studio.
 - **Display (Settings).**

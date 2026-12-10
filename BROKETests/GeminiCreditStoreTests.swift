@@ -7,8 +7,11 @@ import Testing
 import Foundation
 @testable import BROKE
 
+/// Pins costs at promo 1.0 / slip 0.2 so the arithmetic below doesn't follow the shipped default.
 private func makeDefaults() -> UserDefaults {
-    UserDefaults(suiteName: UUID().uuidString)!
+    let defaults = UserDefaults(suiteName: UUID().uuidString)!
+    defaults.set(Data(#"{"promoFetch":1.0,"slipParse":0.2}"#.utf8), forKey: "geminiCreditCosts")
+    return defaults
 }
 
 private let day0 = Date(timeIntervalSince1970: 1_700_000_000)
@@ -16,6 +19,12 @@ private func day(_ n: Double) -> Date { day0.addingTimeInterval(n * 86_400) }
 
 @MainActor
 struct GeminiCreditStoreTests {
+
+    @Test func defaultCosts_promo03_slip02() {
+        let store = GeminiCreditStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        #expect(store.costPerPromoFetchTHB == 0.3)
+        #expect(store.costPerSlipParseTHB == 0.2)
+    }
 
     @Test func noTopUp_recordCallIsNoOp() {
         let store = GeminiCreditStore(defaults: makeDefaults())

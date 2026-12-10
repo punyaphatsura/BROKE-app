@@ -23,7 +23,7 @@ final class GeminiCreditStore: ObservableObject {
 
     /// nil until the first top-up. Never negative: recordCall clamps at 0.
     @Published private(set) var remainingTHB: Double?
-    @Published private(set) var costPerPromoFetchTHB: Double = 1.0
+    @Published private(set) var costPerPromoFetchTHB: Double = 0.3
     @Published private(set) var costPerSlipParseTHB: Double = 0.2
     @Published private(set) var lowWarningPending = false
 
