@@ -40,13 +40,18 @@ struct CardAnswerTests {
         #expect(a.detail == "Starbucks · ถึง 31/12")
         #expect(a.capText == "ได้คืนแล้ว 120฿ / เหลืออีก 180฿ ในรอบนี้")
         #expect(a.backupText == nil)
+        #expect(a.capFraction == 0.4)
     }
 
     @Test func make_backupAndMinSpend() {
         let second = option(card("UOB One Credit Card"), rate: 2)
-        let a = CardAnswer.make(rec([option(card("KTC Digital Platinum Mastercard")), second], lowerTier: second, minSpend: 500),
+        let capped = option(card("KTC Digital Platinum Mastercard"), capGroupId: "g", capLeft: 180)
+        let a = CardAnswer.make(rec([capped, second], lowerTier: second, minSpend: 500),
                                 usage: .init(earned: [:], asOf: nil), capGroups: [])!
         #expect(a.backupText == "ถ้าเต็มแล้ว ใช้ UOB One 2%")
+        let uncapped = CardAnswer.make(rec([option(card("KTC Digital Platinum Mastercard")), second]),
+                                       usage: .init(earned: [:], asOf: nil), capGroups: [])!
+        #expect(uncapped.backupText == nil)
         #expect(a.minSpendText == "ขั้นต่ำ 500฿ ต่อครั้ง · ต่ำกว่านั้นใช้ UOB One 2%")
     }
 

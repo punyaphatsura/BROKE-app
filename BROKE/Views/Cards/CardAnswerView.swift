@@ -16,6 +16,7 @@ struct CardAnswerView: View {
                 face
                 if answer.capText != nil || answer.minSpendText != nil {
                     VStack(alignment: .leading, spacing: 4) {
+                        if let fraction = answer.capFraction { capBar(fraction) }
                         if let cap = answer.capText { line(cap) }
                         if let min = answer.minSpendText { line(min) }
                     }
@@ -84,6 +85,18 @@ struct CardAnswerView: View {
         )
         .shadow(color: .black.opacity(0.45), radius: 20, y: 18)
         .accessibilityElement(children: .combine)
+    }
+
+    private func capBar(_ fraction: Double) -> some View {
+        Capsule().fill(theme.line)
+            .frame(height: 4)
+            .overlay(alignment: .leading) {
+                GeometryReader { geo in
+                    Capsule().fill(theme.accent).frame(width: geo.size.width * fraction)
+                }
+            }
+            .padding(.bottom, 4)
+            .accessibilityHidden(true)
     }
 
     private func line(_ text: String) -> some View {

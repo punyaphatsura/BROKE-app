@@ -12,6 +12,7 @@ struct CardAnswer: Equatable {
     let rewardKind: String
     let detail: String?
     let capText: String?
+    let capFraction: Double?
     let backupText: String?
     let minSpendText: String?
     let requiresRegistration: Bool
@@ -29,13 +30,15 @@ struct CardAnswer: Equatable {
         if let to = top.rule.validTo { detailParts.append("ถึง \(CardFormat.dayMonth(to))") }
 
         var capText: String?
+        var capFraction: Double?
         if let left = top.capLeftTHB {
             let earned = usage.earned[top.rule.capGroupId ?? ""] ?? 0
             capText = "ได้คืนแล้ว \(CardFormat.baht(earned)) / เหลืออีก \(CardFormat.baht(left)) ในรอบนี้"
+            capFraction = earned + left > 0 ? min(max(earned / (earned + left), 0), 1) : 0
         }
 
         var backupText: String?
-        if rec.options.count >= 2 {
+        if top.capLeftTHB != nil, rec.options.count >= 2 {
             let b = rec.options[1]
             backupText = "ถ้าเต็มแล้ว ใช้ \(b.card.shortName) \(CardFormat.rate(b.ratePercent))"
         }
@@ -50,7 +53,7 @@ struct CardAnswer: Equatable {
 
         return CardAnswer(cardName: top.card.shortName, rateText: CardFormat.rate(top.ratePercent), rewardKind: kind,
                           detail: detailParts.isEmpty ? nil : detailParts.joined(separator: " · "),
-                          capText: capText, backupText: backupText, minSpendText: minSpendText,
+                          capText: capText, capFraction: capFraction, backupText: backupText, minSpendText: minSpendText,
                           requiresRegistration: top.rule.requiresRegistration)
     }
 }
