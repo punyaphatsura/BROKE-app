@@ -130,4 +130,60 @@ struct PromoReviewViewModelTests {
         var info = i; info.note = "ใช้ครบ 3,000 รับ 300"
         #expect(PromoReviewViewModel.describe(info, card: card) == "ใช้ครบ 3,000 รับ 300")
     }
+
+    @Test func finish_ruleEditedIntoIssue_isNotApproved() async {
+        let store = makeStore()
+        let card = store.cards[0]
+        let r = rule(card)
+        let vm = PromoReviewViewModel(cardStore: store) { c, _ in c.id == card.id ? fetch(card, rules: [r]) : fetch(c, rules: []) }
+        await vm.load()
+        vm.approved = [r.id]
+        var edited = r; edited.reward = nil
+        vm.update(edited)
+        #expect(vm.approved.isEmpty)
+        vm.approved = [r.id] // backstop: even if still present, finish filters it
+        vm.finish(now: Date())
+        #expect(!store.rules.contains { $0.id == r.id && $0.status == .approved })
+    }
+
+    @Test func update_capOnSharedGroup_splitsGroup() async {
+        let store = makeStore()
+        let card = store.cards[0]
+        var a = rule(card), b = rule(card)
+        a.capGroupId = "g"; b.capGroupId = "g"
+        b.spendCategory = .online
+        let g = CapGroup(id: "g", cardId: card.id, rewardCapTHB: 300)
+        let vm = PromoReviewViewModel(cardStore: store) { c, _ in c.id == card.id ? fetch(card, rules: [a, b], caps: [g]) : fetch(c, rules: []) }
+        await vm.load()
+        vm.update(a, capTHB: 500)
+        vm.approved = [a.id, b.id]
+        vm.finish(now: Date())
+        let sa = store.rules.first { $0.id == a.id }!, sb = store.rules.first { $0.id == b.id }!
+        #expect(sa.capGroupId == "\(card.id.uuidString)-review-\(a.id.uuidString)")
+        #expect(sb.capGroupId == "g")
+        #expect(store.capGroups.first { $0.id == "g" }?.rewardCapTHB == 300)
+        #expect(store.capGroups.first { $0.id == sa.capGroupId }?.rewardCapTHB == 500)
+    }
+
+    @Test func retryTwice_fetchesOnce_andStartIsNoOpWhenLoaded() async {
+        let store = makeStore()
+        let card = store.cards[0]
+        var count = 0
+        let vm = PromoReviewViewModel(cardStore: store) { c, _ in count += 1; return fetch(c, rules: []) }
+        vm.states[card.id] = .failed("x")
+        let t = vm.retry(card.id)
+        #expect(vm.retry(card.id) == nil)
+        await t?.value
+        #expect(count == 1)
+        vm.start()
+        #expect(count == 1)
+    }
+
+    @Test func finish_withNoActiveCards_doesNotMarkRefreshed() {
+        let store = makeStore()
+        for i in store.cards.indices { store.cards[i].isActive = false }
+        let vm = PromoReviewViewModel(cardStore: store) { c, _ in fetch(c, rules: []) }
+        vm.finish(now: Date())
+        #expect(store.lastPromoRefreshMonth == nil)
+    }
 }

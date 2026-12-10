@@ -33,9 +33,18 @@ final class PromoReviewViewModel: ObservableObject {
 
     // MARK: - Fetching
 
-    func start() { Task { await load() } }
+    /// No-op once any card has a state, so a second call cannot bill a second fetch.
+    func start() {
+        guard states.isEmpty else { return }
+        Task { await load() }
+    }
 
-    func retry(_ cardId: UUID) { Task { await reload(cardId) } }
+    @discardableResult
+    func retry(_ cardId: UUID) -> Task<Void, Never>? {
+        if case .loading = states[cardId] { return nil }
+        states[cardId] = .loading
+        return Task { await reload(cardId) }
+    }
 
     /// Fetches every active card concurrently.
     func load() async {
@@ -89,6 +98,7 @@ final class PromoReviewViewModel: ObservableObject {
             fetch.rules[i] = rule
             fetch.unknownKindRuleIds.remove(rule.id)
             fetch.unknownCategoryRuleIds.remove(rule.id)
+            if issue(for: rule, in: fetch) != nil { approved.remove(rule.id) }
         }
     }
 
@@ -97,7 +107,15 @@ final class PromoReviewViewModel: ObservableObject {
         var edited = rule
         mutateFetch(containing: rule.id) { fetch in
             if let cap = capTHB {
-                let id = edited.capGroupId ?? "review-\(edited.id.uuidString)"
+                let oldId = edited.capGroupId
+                let oldCap = oldId.flatMap { id in (fetch.capGroups + cardStore.capGroups).first { $0.id == id }?.rewardCapTHB }
+                let shared = oldId.map { id in
+                    fetch.rules.contains { $0.id != edited.id && $0.capGroupId == id }
+                        || cardStore.rules.contains { $0.cardId == fetch.cardId && $0.id != edited.id && $0.capGroupId == id }
+                } ?? false
+                let id = (shared && oldCap != cap)
+                    ? "\(fetch.cardId.uuidString)-review-\(edited.id.uuidString)"
+                    : (oldId ?? "review-\(edited.id.uuidString)")
                 edited.capGroupId = id
                 if let g = fetch.capGroups.firstIndex(where: { $0.id == id }) {
                     fetch.capGroups[g].rewardCapTHB = cap
@@ -138,11 +156,12 @@ final class PromoReviewViewModel: ObservableObject {
     func finish(now: Date = Date()) {
         for (_, state) in states {
             guard case .loaded(let fetch) = state else { continue }
-            cardStore.applyReview(fetch, approvedIds: approved,
+            let valid = Set(fetch.rules.filter { issue(for: $0, in: fetch) == nil }.map(\.id))
+            cardStore.applyReview(fetch, approvedIds: approved.intersection(valid),
                                   applyCardFields: seedsCardFields(fetch), now: now)
         }
         let allLoaded = !states.values.contains { if case .loaded = $0 { return false }; return true }
-        if allLoaded { cardStore.markRefreshed(month: Self.monthKey(now)) }
+        if allLoaded && !states.isEmpty { cardStore.markRefreshed(month: Self.monthKey(now)) }
     }
 
     static func monthKey(_ date: Date) -> String {
