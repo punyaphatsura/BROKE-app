@@ -27,7 +27,7 @@ struct GeminiCreditStoreTests {
 
     @Test func topUpThenCalls_subtractCosts() {
         let store = GeminiCreditStore(defaults: makeDefaults())
-        store.recordTopUp(amountTHB: 150, date: day(0))
+        try! store.recordTopUp(amountTHB: 150, date: day(0))
         store.recordCall(.promoFetch, at: day(1))
         store.recordCall(.slipParse, at: day(1))
         #expect(abs(store.remainingTHB! - 148.8) < 0.0001)
@@ -35,15 +35,15 @@ struct GeminiCreditStoreTests {
 
     @Test func topUpAdds_doesNotReset() {
         let store = GeminiCreditStore(defaults: makeDefaults())
-        store.recordTopUp(amountTHB: 150, date: day(0))
+        try! store.recordTopUp(amountTHB: 150, date: day(0))
         for _ in 0..<10 { store.recordCall(.promoFetch, at: day(1)) }
-        store.recordTopUp(amountTHB: 50, date: day(2))
+        try! store.recordTopUp(amountTHB: 50, date: day(2))
         #expect(abs(store.remainingTHB! - 190) < 0.0001)
     }
 
     @Test func crossingBelow20_setsWarningOnce() {
         let store = GeminiCreditStore(defaults: makeDefaults())
-        store.recordTopUp(amountTHB: 20.5, date: day(0))
+        try! store.recordTopUp(amountTHB: 20.5, date: day(0))
         store.recordCall(.promoFetch, at: day(1))
         #expect(store.lowWarningPending == true)
         store.acknowledgeLowWarning()
@@ -53,10 +53,10 @@ struct GeminiCreditStoreTests {
 
     @Test func topUpRearmsWarning() {
         let store = GeminiCreditStore(defaults: makeDefaults())
-        store.recordTopUp(amountTHB: 20.5, date: day(0))
+        try! store.recordTopUp(amountTHB: 20.5, date: day(0))
         store.recordCall(.promoFetch, at: day(1))
         store.acknowledgeLowWarning()
-        store.recordTopUp(amountTHB: 100, date: day(2))
+        try! store.recordTopUp(amountTHB: 100, date: day(2))
         #expect(store.lowWarningPending == false)
         for _ in 0..<100 { store.recordCall(.promoFetch, at: day(3)) }
         #expect(store.remainingTHB! < 20)
@@ -65,15 +65,16 @@ struct GeminiCreditStoreTests {
 
     @Test func overspend_clampsDisplayAtZero() {
         let store = GeminiCreditStore(defaults: makeDefaults())
-        store.recordTopUp(amountTHB: 1, date: day(0))
+        try! store.recordTopUp(amountTHB: 1, date: day(0))
         store.recordCall(.promoFetch, at: day(1))
         store.recordCall(.promoFetch, at: day(1))
         #expect(GeminiCreditStore.remainingText(store.remainingTHB) == "เหลือ ~0฿")
+        #expect(store.lowWarningPending == true)
     }
 
     @Test func markDepleted_setsZero() {
         let store = GeminiCreditStore(defaults: makeDefaults())
-        store.recordTopUp(amountTHB: 150, date: day(0))
+        try! store.recordTopUp(amountTHB: 150, date: day(0))
         store.markDepleted()
         #expect(store.remainingTHB == 0)
     }
@@ -91,20 +92,20 @@ struct GeminiCreditStoreTests {
 
     @Test func runOut_nilUnder7Days() {
         let store = GeminiCreditStore(defaults: makeDefaults())
-        store.recordTopUp(amountTHB: 100, date: day(0))
+        try! store.recordTopUp(amountTHB: 100, date: day(0))
         store.recordCall(.promoFetch, at: day(1))
         #expect(store.projectedRunOutDate(now: day(6)) == nil)
     }
 
     @Test func runOut_nilWithNoSpend() {
         let store = GeminiCreditStore(defaults: makeDefaults())
-        store.recordTopUp(amountTHB: 100, date: day(0))
+        try! store.recordTopUp(amountTHB: 100, date: day(0))
         #expect(store.projectedRunOutDate(now: day(20)) == nil)
     }
 
     @Test func runOut_projectsFromDailyAverage() {
         let store = GeminiCreditStore(defaults: makeDefaults())
-        store.recordTopUp(amountTHB: 100, date: day(0))
+        try! store.recordTopUp(amountTHB: 100, date: day(0))
         for _ in 0..<10 { store.recordCall(.promoFetch, at: day(5)) }
         let date = store.projectedRunOutDate(now: day(10))
         #expect(date != nil)
@@ -137,9 +138,48 @@ struct GeminiCreditStoreTests {
     @Test func persistsAcrossInstances() {
         let defaults = makeDefaults()
         let store = GeminiCreditStore(defaults: defaults)
-        store.recordTopUp(amountTHB: 100, date: day(0))
+        try! store.recordTopUp(amountTHB: 100, date: day(0))
         store.recordCall(.promoFetch, at: day(1))
         let again = GeminiCreditStore(defaults: defaults)
         #expect(again.remainingTHB == store.remainingTHB)
+    }
+
+    @Test func startingBelow20_warnsOnFirstCallThenOnce() {
+        let store = GeminiCreditStore(defaults: makeDefaults())
+        try! store.recordTopUp(amountTHB: 15, date: day(0))
+        store.recordCall(.slipParse, at: day(1))
+        #expect(store.lowWarningPending == true)
+        store.acknowledgeLowWarning()
+        store.recordCall(.slipParse, at: day(1))
+        #expect(store.lowWarningPending == false)
+    }
+
+    @Test func topUpWhileStillLow_rearms() {
+        let store = GeminiCreditStore(defaults: makeDefaults())
+        try! store.recordTopUp(amountTHB: 15, date: day(0))
+        store.recordCall(.slipParse, at: day(1))
+        store.acknowledgeLowWarning()
+        try! store.recordTopUp(amountTHB: 5, date: day(2))
+        #expect(store.remainingTHB! < 20)
+        store.recordCall(.slipParse, at: day(3))
+        #expect(store.lowWarningPending == true)
+    }
+
+    @Test func recordTopUp_rejectsNonPositive() throws {
+        let store = GeminiCreditStore(defaults: makeDefaults())
+        try store.recordTopUp(amountTHB: 50, date: day(0))
+        #expect(throws: (any Error).self) { try store.recordTopUp(amountTHB: 0, date: day(1)) }
+        #expect(throws: (any Error).self) { try store.recordTopUp(amountTHB: -5, date: day(1)) }
+        #expect(store.remainingTHB == 50)
+    }
+
+    @Test func pendingWarning_persistsUntilAcknowledged() {
+        let defaults = makeDefaults()
+        let store = GeminiCreditStore(defaults: defaults)
+        try! store.recordTopUp(amountTHB: 15, date: day(0))
+        store.recordCall(.slipParse, at: day(1))
+        #expect(GeminiCreditStore(defaults: defaults).lowWarningPending == true)
+        store.acknowledgeLowWarning()
+        #expect(GeminiCreditStore(defaults: defaults).lowWarningPending == false)
     }
 }

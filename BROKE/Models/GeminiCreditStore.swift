@@ -12,6 +12,7 @@ enum GeminiCallKind: String, Codable {
 
 enum GeminiCreditError: Error, Equatable {
     case nonPositiveCost
+    case nonPositiveTopUp
 }
 
 /// Estimates remaining Gemini prepaid credit from the owner's top-ups and the app's own counted calls.
@@ -35,6 +36,7 @@ final class GeminiCreditStore: ObservableObject {
     private let spendsKey = "geminiCreditSpends"
     private let costsKey = "geminiCreditCosts"
     private let warnArmedKey = "geminiCreditWarnArmed"
+    private let warnPendingKey = "geminiCreditWarnPending"
 
     private var lastTopUp: Date?
     private var spends: [Spend] = []
@@ -50,6 +52,7 @@ final class GeminiCreditStore: ObservableObject {
             costPerSlipParseTHB = costs.slipParse
         }
         warnArmed = Self.load(Bool.self, defaults, warnArmedKey) ?? true
+        lowWarningPending = Self.load(Bool.self, defaults, warnPendingKey) ?? false
     }
 
     private static func load<T: Decodable>(_ type: T.Type, _ defaults: UserDefaults, _ key: String) -> T? {
@@ -71,9 +74,11 @@ final class GeminiCreditStore: ObservableObject {
         save(spends, spendsKey)
         save(Costs(promoFetch: costPerPromoFetchTHB, slipParse: costPerSlipParseTHB), costsKey)
         save(warnArmed, warnArmedKey)
+        save(lowWarningPending, warnPendingKey)
     }
 
-    func recordTopUp(amountTHB: Double, date: Date) {
+    func recordTopUp(amountTHB: Double, date: Date) throws {
+        guard amountTHB > 0 else { throw GeminiCreditError.nonPositiveTopUp }
         remainingTHB = (remainingTHB ?? 0) + amountTHB
         lastTopUp = date
         spends = []
@@ -87,7 +92,7 @@ final class GeminiCreditStore: ObservableObject {
         let after = before - cost
         remainingTHB = after
         spends.append(Spend(date: date, amount: cost))
-        if before >= Self.lowThresholdTHB, after < Self.lowThresholdTHB, warnArmed {
+        if after < Self.lowThresholdTHB, warnArmed {
             lowWarningPending = true
             warnArmed = false
         }
@@ -101,6 +106,7 @@ final class GeminiCreditStore: ObservableObject {
 
     func acknowledgeLowWarning() {
         lowWarningPending = false
+        saveAll()
     }
 
     func setCost(_ kind: GeminiCallKind, thb: Double) throws {
