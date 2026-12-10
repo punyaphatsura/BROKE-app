@@ -83,6 +83,19 @@ struct CreditCard: Identifiable, Codable, Equatable {
         }
         return name
     }
+
+    /// Bundled card art, keyed by normalised card name. Bank material: personal builds only.
+    static let artAssets: [String: String] = [
+        normalize("UOB One Credit Card"): "card_uob_one",
+        normalize("UOB Preferred Platinum"): "card_uob_preferred",
+        normalize("CardX Up2Me"): "card_cardx_up2me",
+        normalize("CardX JCB Platinum"): "card_cardx_jcb",
+        normalize("KBank Titanium Mastercard"): "card_kbank_titanium",
+        normalize("KTC Digital Platinum Mastercard"): "card_ktc_digital",
+    ]
+
+    /// Asset name of this card's art, or nil when none is bundled.
+    var artAssetName: String? { Self.artAssets[Self.normalize(name)] }
 }
 
 enum Reward: Codable, Equatable {
