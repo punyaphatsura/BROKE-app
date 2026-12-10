@@ -12,11 +12,14 @@ struct SettingsView: View {
     @EnvironmentObject var cardStore: CardStore
     @EnvironmentObject var theme: ThemeManager
     @EnvironmentObject var feedback: FeedbackCenter
+    @EnvironmentObject var geminiCredit: GeminiCreditStore
     @AppStorage("userName") private var userName: String = ""
     @State private var isRequestingAccess = false
     @State private var isImportingFile = false
     @State private var isShowingCardSettings = false
     @State private var isShowingPromoReview = false
+    @State private var isShowingTopUp = false
+    @State private var isShowingCosts = false
     @State private var exportedFileURL: URL?
     @State private var isShareSheetPresented = false
     @State private var photoStatus: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -38,6 +41,7 @@ struct SettingsView: View {
                 themeSection
                 scanningSection
                 cardsSection
+                creditSection
                 dataSection
                 Text("BROKE \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
                     .font(.jakarta(12))
@@ -276,6 +280,38 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $isShowingCardSettings) { CreditCardSettingsView() }
         .sheet(isPresented: $isShowingPromoReview) { PromoReviewView() }
+    }
+
+    private var creditSection: some View {
+        let low = (geminiCredit.remainingTHB ?? .infinity) < GeminiCreditStore.lowThresholdTHB
+        return BezelShell(title: "เครดิต Gemini (ประมาณ)") {
+            VStack(spacing: 0) {
+                Text(GeminiCreditStore.remainingText(geminiCredit.remainingTHB) + " · " + GeminiCreditStore.runOutText(geminiCredit.projectedRunOutDate()))
+                    .font(.jakarta(13, .medium))
+                    .foregroundStyle(low ? theme.warnFg : theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 12)
+                    .accessibilityIdentifier("geminiCreditSummary")
+                divider
+                Button { isShowingTopUp = true } label: {
+                    row("บันทึกการเติมเงิน") {
+                        Image(systemName: "chevron.right").font(.jakarta(12, .semibold)).foregroundStyle(theme.muted)
+                    }
+                }
+                .buttonStyle(.plain)
+                divider
+                Button { isShowingCosts = true } label: {
+                    row("ค่าใช้จ่ายต่อครั้ง") {
+                        Image(systemName: "chevron.right").font(.jakarta(12, .semibold)).foregroundStyle(theme.muted)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+            .bezelCore()
+        }
+        .sheet(isPresented: $isShowingTopUp) { GeminiTopUpSheet() }
+        .sheet(isPresented: $isShowingCosts) { GeminiCostSheet() }
     }
 
     private var dataSection: some View {

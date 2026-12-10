@@ -4,6 +4,7 @@ import SwiftUI
 struct ContentView: View {
     @State private var selectedTab = 0
     @EnvironmentObject var theme: ThemeManager
+    @EnvironmentObject var geminiCredit: GeminiCreditStore
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -28,6 +29,14 @@ struct ContentView: View {
         .tint(theme.accent)
         .toastHost()
         .overlay { CelebrationLayer() }
+        .alert("เครดิต Gemini ใกล้หมด", isPresented: Binding(
+            get: { geminiCredit.lowWarningPending },
+            set: { if !$0 { geminiCredit.acknowledgeLowWarning() } }
+        )) {
+            Button("OK") { geminiCredit.acknowledgeLowWarning() }
+        } message: {
+            Text("เครดิต Gemini เหลือประมาณ \(Int(max(0, geminiCredit.remainingTHB ?? 0).rounded()))฿ · เติมที่ AI Studio (ai.studio/projects)")
+        }
     }
 }
 
@@ -38,4 +47,5 @@ struct ContentView: View {
         .environmentObject(PhotoService())
         .environmentObject(ThemeManager())
         .environmentObject(FeedbackCenter())
+        .environmentObject(GeminiCreditStore())
 }
