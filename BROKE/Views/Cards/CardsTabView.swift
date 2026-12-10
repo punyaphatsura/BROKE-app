@@ -19,6 +19,8 @@ struct CardsTabView: View {
     @State private var match: ShopMatch?
     @State private var isAsking = false
     @State private var askError: String?
+    /// Bumped when a pill or an empty field takes over, so a late shop answer is dropped.
+    @State private var askGeneration = 0
     @State private var isConfirmingRefresh = false
     @State private var isShowingCamera = false
     @State private var isShowingLibrary = false
@@ -55,7 +57,7 @@ struct CardsTabView: View {
         .fullScreenCover(isPresented: $isShowingCamera) {
             CameraPicker { image in
                 isShowingCamera = false
-                if let image { askPhoto(image) }
+                if let image, !isAsking { askPhoto(image, generation: beginAsk()) }
             }
             .ignoresSafeArea()
         }
@@ -63,14 +65,17 @@ struct CardsTabView: View {
         .onChange(of: libraryItem) { _, item in
             guard let item else { return }
             libraryItem = nil
+            guard !isAsking else { return }
+            let generation = beginAsk()
             Task {
-                if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                    askPhoto(image)
+                let data = try? await item.loadTransferable(type: Data.self)
+                guard generation == askGeneration else { return }
+                if let data, let image = UIImage(data: data) {
+                    askPhoto(image, generation: generation)
+                } else {
+                    isAsking = false
                 }
             }
-        }
-        .onChange(of: query) { _, text in
-            if text.isEmpty { match = nil; askError = nil }
         }
         .sheet(isPresented: $isCorrecting) { categoryPicker }
         .sheet(isPresented: $isAddingCard) { CardEditForm(card: CreditCard(name: "", searchName: ""), isNew: true) }
@@ -119,7 +124,11 @@ struct CardsTabView: View {
     private var askBar: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                TextField("จ่ายที่ร้านไหน", text: $query)
+                // Clearing by typing returns to the pill's answer; askPhoto's own clear does not.
+                TextField("จ่ายที่ร้านไหน", text: Binding(get: { query }, set: { text in
+                    query = text
+                    if text.isEmpty { resetShop() }
+                }))
                     .font(.jakarta(15, .semibold))
                     .foregroundStyle(theme.ink)
                     .submitLabel(.search)
@@ -157,27 +166,44 @@ struct CardsTabView: View {
     }
 
     private func askText() {
+        guard !isAsking else { return }
         let text = query
-        ask { try await shop.ask(text: text, rules: cardStore.approvedRules) }
+        ask(generation: beginAsk()) { try await shop.ask(text: text, rules: cardStore.approvedRules) }
     }
 
-    private func askPhoto(_ image: UIImage) {
+    private func askPhoto(_ image: UIImage, generation: Int) {
         query = ""
-        ask { try await shop.ask(image: image, rules: cardStore.approvedRules) }
+        ask(generation: generation) { try await shop.ask(image: image, rules: cardStore.approvedRules) }
     }
 
-    private func ask(_ work: @escaping () async throws -> ShopMatch?) {
+    private func beginAsk() -> Int {
         isAsking = true
         askError = nil
+        return askGeneration
+    }
+
+    /// One ask at a time; the result is kept only if no pill or field clear came in between.
+    private func ask(generation: Int, _ work: @escaping () async throws -> ShopMatch?) {
         Task {
             do {
-                match = try await work()
+                let found = try await work()
+                guard generation == askGeneration else { return }
+                match = found
             } catch {
+                guard generation == askGeneration else { return }
                 let message = error.localizedDescription
                 askError = message == SlipExtractionService.creditsDepletedMessage ? message : "ถามไม่สำเร็จ ลองใหม่"
             }
             isAsking = false
         }
+    }
+
+    /// Drops the shop result and any ask in flight, back to the pill's answer.
+    private func resetShop() {
+        askGeneration += 1
+        isAsking = false
+        match = nil
+        askError = nil
     }
 
     // MARK: - Pills
@@ -189,7 +215,7 @@ struct CardsTabView: View {
                     let selected = match == nil && cat == category
                     Button {
                         category = cat
-                        match = nil
+                        resetShop()
                     } label: {
                         Text(cat.thaiName)
                             .font(.jakarta(14, .semibold))
