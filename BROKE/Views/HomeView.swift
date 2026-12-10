@@ -102,6 +102,11 @@ struct HomeView: View {
             }
     }
 
+    private var isViewingCurrentMonth: Bool {
+        let now = Calendar.current.dateComponents([.year, .month], from: Date())
+        return viewModel.currentYear == now.year && viewModel.currentMonth == now.month
+    }
+
     private var monthKey: String { "\(viewModel.currentYear)-\(viewModel.currentMonth)" }
 
     var body: some View {
@@ -114,6 +119,7 @@ struct HomeView: View {
                     monthSwitcher
                     VStack(spacing: 14) {
                         heroBalanceCard
+                        CardCheatSheetCard(isCurrentMonth: isViewingCurrentMonth)
                         PendingReimbursementsCard()
                         if scannerViewModel.isProcessing && newSlipsCount > 0 {
                             scanProgressCard.liftTransition()
