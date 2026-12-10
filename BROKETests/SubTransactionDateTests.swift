@@ -49,6 +49,42 @@ struct SubTransactionLineParserTests {
         #expect(ymd(lines[3].date) == [2026, 10, 1])
     }
 
+    @Test func sheetRow_withCardAndFlag_parses() {
+        let lines = SlipExtractionService.parseSubTransactionLines("Preferred\t1/5/2026\tอาหารทั่วไป\tเซเว่น\t15\tTRUE")
+        #expect(lines.count == 1)
+        #expect(lines[0].cardLabel == "Preferred")
+        #expect(ymd(lines[0].date) == [2026, 5, 1])
+        #expect(lines[0].thaiCategory == "อาหารทั่วไป")
+        #expect(lines[0].place == "เซเว่น")
+        #expect(lines[0].amount == 15)
+    }
+
+    @Test func sheetRow_falseFlag_parses() {
+        let lines = SlipExtractionService.parseSubTransactionLines("Preferred\t1/5/2026\tอาหารทั่วไป\tเซเว่น\t15\tFALSE")
+        #expect(lines.count == 1)
+        #expect(lines[0].amount == 15)
+    }
+
+    @Test func blankSheetRow_isSkipped() {
+        let lines = SlipExtractionService.parseSubTransactionLines("\t\t\t\t\tFALSE\nOne\t7/5/2026\tเดินทาง\tBts\t47\tTRUE")
+        #expect(lines.count == 1)
+        #expect(lines[0].cardLabel == "One")
+        #expect(lines[0].index == 2)
+    }
+
+    @Test func legacyRows_haveNilCardLabel() {
+        let dated = SlipExtractionService.parseSubTransactionLines("30/9/2026\tฟุ่มเฟือย\tspotify\t249")
+        let undated = SlipExtractionService.parseSubTransactionLines("อาหาร\tกะเพรา\t34")
+        #expect(dated.count == 1 && dated[0].cardLabel == nil)
+        #expect(undated.count == 1 && undated[0].cardLabel == nil)
+    }
+
+    @Test func cardRow_withThousandsComma() {
+        let lines = SlipExtractionService.parseSubTransactionLines("One\t1/5/2026\tฟุ่มเฟือย\tfitness\t1,300\tTRUE")
+        #expect(lines.count == 1)
+        #expect(lines[0].amount == 1300)
+    }
+
     @Test func legacyThreeColumnLine_hasNilDate() {
         let lines = SlipExtractionService.parseSubTransactionLines("อาหาร\tกะเพรา\t34")
         #expect(lines.count == 1)

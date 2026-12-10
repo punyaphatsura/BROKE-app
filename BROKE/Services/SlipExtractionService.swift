@@ -17,6 +17,7 @@ struct SubTransactionLine: Equatable {
     let thaiCategory: String
     let place: String
     let amount: Double
+    let cardLabel: String?
 }
 
 class SlipExtractionService: ObservableObject {
@@ -356,7 +357,16 @@ class SlipExtractionService: ObservableObject {
         for (i, line) in rawLines.enumerated() {
             var parts = line.components(separatedBy: "\t").map { $0.trimmingCharacters(in: .whitespaces) }
             var date: Date? = nil
-            if let first = parts.first, first.range(of: #"^\d{1,2}/\d{1,2}/\d{4}$"#, options: .regularExpression) != nil {
+            // Sheet rows end with a TRUE/FALSE `โอนยัง` column, which is not part of the data.
+            if let last = parts.last, ["true", "false"].contains(last.lowercased()) { parts.removeLast() }
+            func isDateShaped(_ s: String) -> Bool {
+                s.range(of: #"^\d{1,2}/\d{1,2}/\d{4}$"#, options: .regularExpression) != nil
+            }
+            var cardLabel: String? = nil
+            if parts.count >= 2, !parts[0].isEmpty, !isDateShaped(parts[0]), isDateShaped(parts[1]) {
+                cardLabel = parts.removeFirst()
+            }
+            if let first = parts.first, isDateShaped(first) {
                 guard var parsed = pasteDateFormatter.date(from: first) else { continue }
                 if Calendar(identifier: .gregorian).component(.year, from: parsed) > 2400 {
                     guard let buddhist = pasteBuddhistDateFormatter.date(from: first) else { continue }
@@ -372,7 +382,8 @@ class SlipExtractionService: ObservableObject {
                 date: date,
                 thaiCategory: parts[0],
                 place: parts.dropFirst().dropLast().joined(separator: " "),
-                amount: amount
+                amount: amount,
+                cardLabel: cardLabel
             ))
         }
         return result
