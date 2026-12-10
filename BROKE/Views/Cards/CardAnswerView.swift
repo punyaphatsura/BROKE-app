@@ -92,7 +92,7 @@ struct CardAnswerView: View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear
                 .aspectRatio(1.586, contentMode: .fit)
-                .overlay(Image(asset).resizable().scaledToFill())
+                .overlay(Image(decorative: asset).resizable().scaledToFill())
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)

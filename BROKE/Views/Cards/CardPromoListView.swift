@@ -141,7 +141,7 @@ struct CardPromoListView: View {
     @ViewBuilder
     private func thumb(_ card: CreditCard) -> some View {
         if let asset = card.artAssetName {
-            Image(asset).resizable().scaledToFill()
+            Image(decorative: asset).resizable().scaledToFill()
                 .frame(width: 42, height: 27)
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         } else {
