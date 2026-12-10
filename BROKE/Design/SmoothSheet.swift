@@ -73,6 +73,19 @@ extension View {
         }
     }
 
+    /// Full-screen cover that zooms from the view marked `.matchedTransitionSource(id: source, in: ns)`.
+    func smoothFullScreenCover<Content: View>(
+        isPresented: Binding<Bool>,
+        source: some Hashable,
+        in ns: Namespace.ID,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        let source = AnyHashable(source)
+        return fullScreenCover(isPresented: isPresented) {
+            content().modifier(ZoomPush(source: source, namespace: ns))
+        }
+    }
+
     func smoothSheet<Item: Identifiable, Content: View>(
         item: Binding<Item?>,
         source: @escaping (Item) -> AnyHashable,
