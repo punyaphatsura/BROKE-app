@@ -22,6 +22,13 @@ class SlipScannerViewModel: NSObject, ObservableObject {
     private let slipExtractor = SlipExtractionService()
 
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    /// Main-thread only. Ensures the credits-depleted overlay fires once per batch, not once per failed slip.
+    private var reportedDepleted = false
+
+    /// True when a failed slip's `lastError` is the credits-depleted message and it has not been reported yet this batch.
+    static func shouldReportDepleted(lastError: String?, alreadyReported: Bool) -> Bool {
+        !alreadyReported && lastError == SlipExtractionService.creditsDepletedMessage
+    }
 
     override init() {
         super.init()
@@ -118,6 +125,7 @@ class SlipScannerViewModel: NSObject, ObservableObject {
 
         // Only show processing indicator on first attempt or if we are actively working
         DispatchQueue.main.async {
+            if retryCount == 0 { self.reportedDepleted = false }
             self.isProcessing = true
         }
 
@@ -191,6 +199,10 @@ class SlipScannerViewModel: NSObject, ObservableObject {
                                 // If we thought we had quota but hit a limit, switch subsequent requests to Gemini?
                                 // Our local `remainingQuota` logic handles proactive switching.
                                 // If `showQuotaError` is true, it means we likely hit it unexpectedly.
+                                if Self.shouldReportDepleted(lastError: self.slipExtractor.lastError, alreadyReported: self.reportedDepleted) {
+                                    self.reportedDepleted = true
+                                    self.errorMessage = SlipExtractionService.creditsDepletedMessage
+                                }
                                 if self.slipExtractor.showQuotaError {
                                     // In this specific flow, we don't strictly stop, we just failed this one.
                                     // Retries will handle it, and if we pass 0 quota to retries, they will use Gemini.

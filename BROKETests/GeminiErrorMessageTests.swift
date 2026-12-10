@@ -32,4 +32,12 @@ struct GeminiErrorMessageTests {
         #expect(QuotaNotice.from(errorMessage: "429 quota exceeded") == .dailyLimit)
         #expect(QuotaNotice.from(errorMessage: "Failed to parse Gemini response") == nil)
     }
+
+    @Test func depletedReportedOncePerBatch() {
+        let d = SlipExtractionService.creditsDepletedMessage
+        #expect(SlipScannerViewModel.shouldReportDepleted(lastError: d, alreadyReported: false))
+        #expect(!SlipScannerViewModel.shouldReportDepleted(lastError: d, alreadyReported: true))
+        #expect(!SlipScannerViewModel.shouldReportDepleted(lastError: "429 quota", alreadyReported: false))
+        #expect(!SlipScannerViewModel.shouldReportDepleted(lastError: nil, alreadyReported: false))
+    }
 }
