@@ -72,4 +72,15 @@ struct CardAnswerTests {
         #expect(CardAnswer.pillOrder.map(\.thaiName) == ["อาหาร", "เดินทาง", "น้ำมัน", "ออนไลน์", "ซูเปอร์มาร์เก็ต",
                                                        "ห้างสรรพสินค้า", "บันเทิง", "ท่องเที่ยว", "ต่างประเทศ", "อื่นๆ"])
     }
+
+    @Test func make_carriesArtAsset() {
+        let a = CardAnswer.make(rec([option(card("UOB One Credit Card"))]), usage: .init(earned: [:], asOf: nil),
+                                capGroups: [])!
+        #expect(a.artAsset == "card_uob_one")
+    }
+
+    @Test func make_noArtForUnknownCard() {
+        let a = CardAnswer.make(rec([option(card("Foo"))]), usage: .init(earned: [:], asOf: nil), capGroups: [])!
+        #expect(a.artAsset == nil)
+    }
 }

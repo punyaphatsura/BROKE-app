@@ -13,7 +13,7 @@ struct CardAnswerView: View {
     var body: some View {
         BezelShell {
             VStack(alignment: .leading, spacing: 0) {
-                face
+                if let asset = answer.artAsset { artFace(asset) } else { face }
                 if answer.capText != nil || answer.minSpendText != nil {
                     VStack(alignment: .leading, spacing: 4) {
                         if let fraction = answer.capFraction { capBar(fraction) }
@@ -84,6 +84,49 @@ struct CardAnswerView: View {
                 )
         )
         .shadow(color: .black.opacity(0.45), radius: 20, y: 18)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Layout A: the real card art with nothing over it, then name, rate and detail below.
+    private func artFace(_ asset: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear
+                .aspectRatio(1.586, contentMode: .fit)
+                .overlay(Image(asset).resizable().scaledToFill())
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(LinearGradient(colors: [.white.opacity(0.18), .clear],
+                                                     startPoint: .top, endPoint: .center), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.45), radius: 20, y: 18)
+            Text(answer.cardName)
+                .font(.jakarta(14, .bold))
+                .foregroundStyle(theme.ink)
+                .lineLimit(1)
+                .padding(.top, 14)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(answer.rateText)
+                    .font(.jakarta(48, .heavy))
+                    .tracking(-2)
+                    .monospacedDigit()
+                    .foregroundStyle(theme.ink)
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+                Text(answer.rewardKind)
+                    .font(.jakarta(16, .semibold))
+                    .foregroundStyle(theme.muted)
+            }
+            .padding(.top, 6)
+            if let detail = answer.detail {
+                Text(detail)
+                    .font(.jakarta(13.5))
+                    .foregroundStyle(theme.ink.opacity(0.8))
+                    .lineLimit(2)
+                    .padding(.top, 6)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 

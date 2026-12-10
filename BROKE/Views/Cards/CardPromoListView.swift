@@ -31,7 +31,7 @@ struct CardPromoListView: View {
                         ForEach(inactive) { card in
                             Button { editing = card } label: {
                                 HStack(spacing: 12) {
-                                    thumb
+                                    thumb(card)
                                     Text(card.name).font(.jakarta(14.5, .semibold)).foregroundStyle(theme.ink)
                                     Spacer(minLength: 0)
                                 }
@@ -100,7 +100,7 @@ struct CardPromoListView: View {
         HStack(spacing: 12) {
             Button { editing = card } label: {
                 HStack(spacing: 12) {
-                    thumb
+                    thumb(card)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(card.name).font(.jakarta(15, .bold)).foregroundStyle(theme.ink).lineLimit(1)
                         if let sub = subline(card) {
@@ -138,11 +138,18 @@ struct CardPromoListView: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private var thumb: some View {
-        RoundedRectangle(cornerRadius: 5, style: .continuous)
-            .fill(LinearGradient(colors: [Color(hex: "1D2A55"), Color(hex: "0D1328")],
-                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-            .frame(width: 42, height: 27)
+    @ViewBuilder
+    private func thumb(_ card: CreditCard) -> some View {
+        if let asset = card.artAssetName {
+            Image(asset).resizable().scaledToFill()
+                .frame(width: 42, height: 27)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        } else {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(LinearGradient(colors: [Color(hex: "1D2A55"), Color(hex: "0D1328")],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 42, height: 27)
+        }
     }
 
     // MARK: - Rule row

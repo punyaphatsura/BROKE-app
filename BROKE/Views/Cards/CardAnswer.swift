@@ -8,6 +8,7 @@ import Foundation
 /// The strings the Cards tab answer card shows for one recommendation.
 struct CardAnswer: Equatable {
     let cardName: String
+    let artAsset: String?
     let rateText: String
     let rewardKind: String
     let detail: String?
@@ -51,7 +52,7 @@ struct CardAnswer: Equatable {
         let kind: String
         if case .pointsPerTHB? = top.rule.reward { kind = "แต้ม" } else { kind = "เงินคืน" }
 
-        return CardAnswer(cardName: top.card.shortName, rateText: CardFormat.rate(top.ratePercent), rewardKind: kind,
+        return CardAnswer(cardName: top.card.shortName, artAsset: top.card.artAssetName, rateText: CardFormat.rate(top.ratePercent), rewardKind: kind,
                           detail: detailParts.isEmpty ? nil : detailParts.joined(separator: " · "),
                           capText: capText, capFraction: capFraction, backupText: backupText, minSpendText: minSpendText,
                           requiresRegistration: top.rule.requiresRegistration)
