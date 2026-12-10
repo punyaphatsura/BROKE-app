@@ -171,4 +171,40 @@ struct CardStoreTests {
         store.markRefreshed(month: "2026-12")
         #expect(CardStore(defaults: defaults).lastPromoRefreshMonth == "2026-12")
     }
+
+    @Test func applyReview_duplicateBasePlusNewBase_keepsDuplicate() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let dining = rule(a, .base, .dining, status: .approved)
+        let other = rule(a, .base, .other, status: .approved)
+        store.rules = [dining, other]
+        let dupBase = rule(a, .base, .dining), online = rule(a, .base, .online)
+        store.applyReview(PromoFetch(cardId: a, rules: [dupBase, online], capGroups: [], statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil),
+                          approvedIds: [dupBase.id, online.id], applyCardFields: false, now: now)
+        #expect(Set(store.rules.map(\.id)) == [dining.id, online.id])
+    }
+
+    @Test func applyReview_ignoresOtherCardRulesAndCapGroups() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id, b = store.cards[1].id
+        let mine = rule(a, cap: "g1"), foreign = rule(b, .promo, .fuel, cap: "g2")
+        store.applyReview(PromoFetch(cardId: a, rules: [mine, foreign],
+                                     capGroups: [CapGroup(id: "g1", cardId: a, rewardCapTHB: 1), CapGroup(id: "g2", cardId: b, rewardCapTHB: 2)],
+                                     statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil),
+                          approvedIds: [mine.id, foreign.id], applyCardFields: false, now: now)
+        #expect(store.rules.map(\.id) == [mine.id])
+        #expect(store.capGroups.map(\.id) == ["g1"])
+    }
+
+    @Test func applyReview_nilCardFields_doNotOverwrite() {
+        let (store, _, _) = makeStore()
+        var card = store.cards[0]
+        card.statementDay = 10
+        card.pointValueTHB = 0.5
+        try? store.updateCard(card)
+        store.applyReview(PromoFetch(cardId: card.id, rules: [], capGroups: [], statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil),
+                          approvedIds: [], applyCardFields: true, now: now)
+        #expect(store.cards[0].statementDay == 10)
+        #expect(store.cards[0].pointValueTHB == 0.5)
+    }
 }

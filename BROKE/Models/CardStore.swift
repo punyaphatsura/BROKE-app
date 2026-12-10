@@ -86,8 +86,12 @@ final class CardStore: ObservableObject {
 
     /// Same card, kind, category, merchants (case-insensitive set) and validTo day as an approved rule.
     func isDuplicateOfApproved(_ rule: CardRule, calendar: Calendar = .current) -> Bool {
+        !approvedDuplicates(of: rule, calendar: calendar).isEmpty
+    }
+
+    private func approvedDuplicates(of rule: CardRule, calendar: Calendar) -> [CardRule] {
         let merchants = Set(rule.merchants.map(CreditCard.normalize))
-        return approvedRules.contains { old in
+        return approvedRules.filter { old in
             old.cardId == rule.cardId && old.kind == rule.kind
                 && old.spendCategory == rule.spendCategory
                 && Set(old.merchants.map(CreditCard.normalize)) == merchants
@@ -118,8 +122,13 @@ final class CardStore: ObservableObject {
         // Duplicates are judged against approved rules before this fetch's additions.
         var added: [CardRule] = []
         var pending: [CardRule] = []
-        for var rule in fetch.rules {
-            if isDuplicateOfApproved(rule, calendar: calendar) { continue }
+        var keptBaseIds = Set<UUID>()
+        for var rule in fetch.rules where rule.cardId == cardId {
+            let dups = approvedDuplicates(of: rule, calendar: calendar)
+            if !dups.isEmpty {
+                if rule.kind == .base, approvedIds.contains(rule.id) { keptBaseIds.formUnion(dups.map(\.id)) }
+                continue
+            }
             if approvedIds.contains(rule.id) {
                 rule.status = .approved
                 added.append(rule)
@@ -129,11 +138,11 @@ final class CardStore: ObservableObject {
             }
         }
         if added.contains(where: { $0.kind == .base }) {
-            rules.removeAll { $0.cardId == cardId && $0.kind == .base && $0.status == .approved }
+            rules.removeAll { $0.cardId == cardId && $0.kind == .base && $0.status == .approved && !keptBaseIds.contains($0.id) }
         }
         rules.append(contentsOf: added + pending)
         let referenced = Set((added + pending).compactMap(\.capGroupId))
-        for group in fetch.capGroups where referenced.contains(group.id) {
+        for group in fetch.capGroups where group.cardId == cardId && referenced.contains(group.id) {
             if let i = capGroups.firstIndex(where: { $0.id == group.id }) {
                 capGroups[i] = group
             } else {
@@ -141,8 +150,8 @@ final class CardStore: ObservableObject {
             }
         }
         if applyCardFields, let i = cards.firstIndex(where: { $0.id == cardId }) {
-            cards[i].statementDay = fetch.statementDay
-            cards[i].pointValueTHB = fetch.pointValueTHB
+            if let day = fetch.statementDay { cards[i].statementDay = day }
+            if let value = fetch.pointValueTHB { cards[i].pointValueTHB = value }
         }
         save()
     }
