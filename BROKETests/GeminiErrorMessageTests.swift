@@ -40,4 +40,22 @@ struct GeminiErrorMessageTests {
         #expect(!SlipScannerViewModel.shouldReportDepleted(lastError: "429 quota", alreadyReported: false))
         #expect(!SlipScannerViewModel.shouldReportDepleted(lastError: nil, alreadyReported: false))
     }
+
+    @MainActor @Test func noteGeminiFailure_depletedMarksZero() async throws {
+        let store = GeminiCreditStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        try store.recordTopUp(amountTHB: 100, date: .now)
+        let error = NSError(domain: "x", code: 429, userInfo: [NSLocalizedDescriptionKey: "429 RESOURCE_EXHAUSTED: " + Self.depleted])
+        SlipExtractionService.noteGeminiFailure(error, store: store)
+        for _ in 0..<5 { await Task.yield() }
+        #expect(store.remainingTHB == 0)
+    }
+
+    @MainActor @Test func noteGeminiFailure_otherErrorLeavesEstimate() async throws {
+        let store = GeminiCreditStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        try store.recordTopUp(amountTHB: 100, date: .now)
+        let error = NSError(domain: "x", code: 429, userInfo: [NSLocalizedDescriptionKey: "429 RESOURCE_EXHAUSTED: Quota exceeded"])
+        SlipExtractionService.noteGeminiFailure(error, store: store)
+        for _ in 0..<5 { await Task.yield() }
+        #expect(store.remainingTHB == 100)
+    }
 }

@@ -17,6 +17,7 @@ final class CardPromoService {
             let searcher = ai.generativeModel(modelName: "gemini-2.5-flash", tools: [.googleSearch()])
             let searchResponse = try await searcher.generateContent(
                 Self.searchPrompt(searchName: card.searchName, includeBase: includeBase, month: month))
+            Task { @MainActor in GeminiCreditStore.shared.recordCall(.promoFetch) }
             let metadata = searchResponse.candidates.first?.groundingMetadata
             try Self.requireGrounding(chunkCount: metadata?.groundingChunks.count ?? 0)
             guard let findings = searchResponse.text, !findings.isEmpty else {
@@ -42,6 +43,7 @@ final class CardPromoService {
         } catch let error as NSError where error.domain == "CardPromo" || error.domain == "CardPromoParse" {
             throw error
         } catch {
+            SlipExtractionService.noteGeminiFailure(error)
             throw NSError(domain: "CardPromo", code: 2, userInfo: [NSLocalizedDescriptionKey: SlipExtractionService.geminiErrorMessage(error)])
         }
     }

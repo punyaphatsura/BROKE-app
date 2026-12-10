@@ -131,6 +131,7 @@ class SlipExtractionService: ObservableObject {
         Task {
             do {
                 let response = try await model.generateContent(prompt, resizedImage)
+                Task { @MainActor in GeminiCreditStore.shared.recordCall(.slipParse) }
 
                 DispatchQueue.main.async {
                     self.isProcessing = false
@@ -151,6 +152,7 @@ class SlipExtractionService: ObservableObject {
             } catch {
                 DispatchQueue.main.async {
                     self.isProcessing = false
+                    Self.noteGeminiFailure(error)
                     let errorMsg = Self.geminiErrorMessage(error)
                     let depleted = Self.isCreditsDepleted(Self.rawGeminiMessage(error))
 
@@ -488,6 +490,12 @@ class SlipExtractionService: ObservableObject {
         return error.localizedDescription
     }
 
+    /// Zeroes the credit estimate when Gemini reports depleted credits. `store` is a test seam (defaults to shared).
+    static func noteGeminiFailure(_ error: Error, store: GeminiCreditStore? = nil) {
+        guard isCreditsDepleted(rawGeminiMessage(error)) else { return }
+        Task { @MainActor in (store ?? GeminiCreditStore.shared).markDepleted() }
+    }
+
     static func geminiErrorMessage(_ error: Error) -> String {
         let message = rawGeminiMessage(error)
         return isCreditsDepleted(message) ? creditsDepletedMessage : message
@@ -542,7 +550,9 @@ class SlipExtractionService: ObservableObject {
         let response: GenerateContentResponse
         do {
             response = try await model.generateContent(prompt)
+            Task { @MainActor in GeminiCreditStore.shared.recordCall(.slipParse) }
         } catch {
+            Self.noteGeminiFailure(error)
             throw NSError(domain: "GeminiParse", code: 2, userInfo: [NSLocalizedDescriptionKey: Self.geminiErrorMessage(error)])
         }
         guard let responseText = response.text else {

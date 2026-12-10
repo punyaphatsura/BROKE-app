@@ -35,6 +35,7 @@ struct BROKEApp: App {
     @StateObject var photoService = PhotoService()
     @StateObject var themeManager = ThemeManager()
     @StateObject var feedback = FeedbackCenter()
+    @StateObject var geminiCredit = GeminiCreditStore.shared
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
 
     var body: some Scene {
@@ -55,6 +56,7 @@ struct BROKEApp: App {
             .environmentObject(photoService)
             .environmentObject(themeManager)
             .environmentObject(feedback)
+            .environmentObject(geminiCredit)
         }
     }
 }
