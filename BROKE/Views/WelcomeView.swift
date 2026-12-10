@@ -146,5 +146,6 @@ struct WelcomeView: View {
 #Preview {
     WelcomeView(onFinished: {})
         .environmentObject(TransactionStore())
+        .environmentObject(CardStore())
         .environmentObject(ThemeManager())
 }

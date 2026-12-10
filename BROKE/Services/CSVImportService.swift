@@ -218,6 +218,7 @@ class CSVImportService {
             let parts = entry.split(separator: "|", maxSplits: 7, omittingEmptySubsequences: false).map(String.init)
             guard parts.count >= 2, let amount = Double(parts[1]) else { return nil }
             let kind = parts.count > 4 ? Transaction.ReimbursementKind(rawValue: parts[4]) : nil
+            let cardId = parts.count > 6 && !parts[6].isEmpty ? cardLookup(parts[6]) : nil
             return SubTransaction(
                 amount: amount,
                 categoryId: matchExpenseCategory(named: parts[0]),
@@ -225,8 +226,8 @@ class CSVImportService {
                 date: parts.count > 3 && !parts[3].isEmpty ? parseBrokeDate(parts[3], time: "") : nil,
                 reimbursement: kind,
                 isReimbursed: kind != nil && parts.count > 5 && parts[5] == "Yes",
-                cardId: parts.count > 6 && !parts[6].isEmpty ? cardLookup(parts[6]) : nil,
-                spendCategory: parts.count > 7 ? SpendCategory(rawValue: parts[7]) : nil
+                cardId: cardId,
+                spendCategory: cardId != nil && parts.count > 7 ? SpendCategory(rawValue: parts[7]) : nil
             )
         }
         return subs.isEmpty ? nil : subs

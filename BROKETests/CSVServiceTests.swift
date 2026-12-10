@@ -347,5 +347,6 @@ struct CSVCardFieldTests {
         let subs = service.parseBrokeCSV(content: out, cardLookup: { _ in nil }).first?.subTransactions ?? []
         #expect(subs.count == 1)
         #expect(subs[0].cardId == nil)
+        #expect(subs[0].spendCategory == nil)
     }
 }
