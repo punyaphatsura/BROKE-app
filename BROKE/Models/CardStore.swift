@@ -70,25 +70,26 @@ final class CardStore: ObservableObject {
         cards.first { $0.isActive && $0.matches(label: label) }
     }
 
-    /// Replaces the card with the same id. Throws if any of its aliases equals another card's name or alias.
-    func updateCard(_ card: CreditCard) throws {
-        for alias in card.sheetAliases {
-            if cards.contains(where: { $0.id != card.id && $0.matches(label: alias) }) {
-                throw CardStoreError.duplicateAlias(alias)
+    /// Throws if the card's name or any alias equals another card's name or alias (case-insensitive).
+    private func checkDuplicateLabels(_ card: CreditCard) throws {
+        for label in [card.name] + card.sheetAliases {
+            if cards.contains(where: { $0.id != card.id && $0.matches(label: label) }) {
+                throw CardStoreError.duplicateAlias(label)
             }
         }
-        guard let index = cards.firstIndex(where: { $0.id == card.id }) else { return }
-        cards[index] = card
-        save()
     }
 
     func addCard(_ card: CreditCard) throws {
-        for alias in card.sheetAliases + [card.name] {
-            if cards.contains(where: { $0.matches(label: alias) }) {
-                throw CardStoreError.duplicateAlias(alias)
-            }
-        }
+        try checkDuplicateLabels(card)
         cards.append(card)
+        save()
+    }
+
+    /// Replaces the card with the same id. Throws if its name or an alias clashes with another card.
+    func updateCard(_ card: CreditCard) throws {
+        try checkDuplicateLabels(card)
+        guard let index = cards.firstIndex(where: { $0.id == card.id }) else { return }
+        cards[index] = card
         save()
     }
 

@@ -12,6 +12,7 @@ struct CreditCardSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editingCard: CardEditTarget?
     @State private var editingRule: RuleEditTarget?
+    @State private var activeError: String?
 
     private struct CardEditTarget: Identifiable {
         let card: CreditCard
@@ -49,6 +50,9 @@ struct CreditCardSettingsView: View {
         .sheet(item: $editingCard) { target in
             CardEditForm(card: target.card, isNew: target.isNew)
         }
+        .alert("ไม่สามารถบันทึกได้", isPresented: Binding(get: { activeError != nil }, set: { if !$0 { activeError = nil } })) {
+            Button("ตกลง", role: .cancel) {}
+        } message: { Text(activeError ?? "") }
         .sheet(item: $editingRule) { target in
             CardRuleEditor(rule: target.rule, capTHB: target.cap) { rule, cap in
                 cardStore.updateRule(rule, capTHB: cap)
@@ -113,7 +117,13 @@ struct CreditCardSettingsView: View {
     private func setActive(_ card: CreditCard, _ active: Bool) {
         var c = card
         c.isActive = active
-        try? cardStore.updateCard(c)
+        do {
+            try cardStore.updateCard(c)
+        } catch CardStoreError.duplicateAlias(let alias) {
+            activeError = "ชื่อ \"\(alias)\" ใช้กับบัตรอื่นแล้ว"
+        } catch {
+            activeError = error.localizedDescription
+        }
     }
 }
 

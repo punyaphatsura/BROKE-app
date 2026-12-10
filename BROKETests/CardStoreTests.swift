@@ -308,4 +308,35 @@ struct CardStoreTests {
         store.deleteRule(id: r1.id)
         #expect(store.rules.map(\.id) == [r2.id])
     }
+
+    @Test func updateCard_renameToOtherCardsNameThrows() {
+        let (store, _, _) = makeStore()
+        var c = store.cards[0]
+        c.name = "cardx up2me"
+        #expect(throws: CardStoreError.duplicateAlias("cardx up2me")) { try store.updateCard(c) }
+        #expect(store.cards[0].name == "UOB One Credit Card")
+    }
+
+    @Test func updateCard_aliasEqualToOtherCardsNameThrows() {
+        let (store, _, _) = makeStore()
+        var c = store.cards[0]
+        c.sheetAliases = ["One", "CardX Up2Me"]
+        #expect(throws: CardStoreError.duplicateAlias("CardX Up2Me")) { try store.updateCard(c) }
+    }
+
+    @Test func updateCard_keepingOwnNameAndAliasesSaves() throws {
+        let (store, _, _) = makeStore()
+        var c = store.cards[0]
+        c.statementDay = 5
+        try store.updateCard(c)
+        #expect(store.cards[0].statementDay == 5)
+    }
+
+    @Test func addCard_nameDuplicatingExistingCardThrows() {
+        let (store, _, _) = makeStore()
+        let count = store.cards.count
+        let card = CreditCard(name: "ktc digital platinum mastercard", searchName: "x")
+        #expect(throws: CardStoreError.duplicateAlias("ktc digital platinum mastercard")) { try store.addCard(card) }
+        #expect(store.cards.count == count)
+    }
 }
