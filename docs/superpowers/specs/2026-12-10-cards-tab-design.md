@@ -1,7 +1,7 @@
 # Cards Tab: automatic promos and "which card for this shop?" (Design)
 
 Date: 2026-12-10
-Status: Draft, awaiting owner review
+Status: Approved by owner 2026-12-10 (camera: option 1, commit BROKE/Info.plist with NSCameraUsageDescription)
 Builds on: `2026-12-10-card-picker-design.md` (v1, merged) and `2026-12-10-gemini-credit-estimate-design.md` (merged)
 Mockup: `docs/superpowers/specs/assets/2026-12-10-cards-tab-mockup.html` (layout **A** and the two phones next to it; B was not chosen)
 
