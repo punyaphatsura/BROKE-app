@@ -83,4 +83,72 @@ final class CardStore: ObservableObject {
     }
 
     var approvedRules: [CardRule] { rules.filter { $0.status == .approved } }
+
+    /// Same card, kind, category, merchants (case-insensitive set) and validTo day as an approved rule.
+    func isDuplicateOfApproved(_ rule: CardRule, calendar: Calendar = .current) -> Bool {
+        let merchants = Set(rule.merchants.map(CreditCard.normalize))
+        return approvedRules.contains { old in
+            old.cardId == rule.cardId && old.kind == rule.kind
+                && old.spendCategory == rule.spendCategory
+                && Set(old.merchants.map(CreditCard.normalize)) == merchants
+                && Self.sameDay(old.validTo, rule.validTo, calendar)
+        }
+    }
+
+    private static func sameDay(_ a: Date?, _ b: Date?, _ calendar: Calendar) -> Bool {
+        switch (a, b) {
+        case (nil, nil): return true
+        case let (a?, b?): return calendar.isDate(a, inSameDayAs: b)
+        default: return false
+        }
+    }
+
+    /// Merges one card's reviewed fetch. Other cards are untouched.
+    func applyReview(_ fetch: PromoFetch, approvedIds: Set<UUID>, applyCardFields: Bool,
+                     now: Date, calendar: Calendar = .current) {
+        let cardId = fetch.cardId
+        let today = calendar.startOfDay(for: now)
+        // Drop expired promo/info rules and earlier pending rules for this card.
+        rules.removeAll { rule in
+            guard rule.cardId == cardId else { return false }
+            if rule.status == .pendingReview { return true }
+            if rule.kind != .base, let to = rule.validTo, calendar.startOfDay(for: to) < today { return true }
+            return false
+        }
+        // Duplicates are judged against approved rules before this fetch's additions.
+        var added: [CardRule] = []
+        var pending: [CardRule] = []
+        for var rule in fetch.rules {
+            if isDuplicateOfApproved(rule, calendar: calendar) { continue }
+            if approvedIds.contains(rule.id) {
+                rule.status = .approved
+                added.append(rule)
+            } else {
+                rule.status = .pendingReview
+                pending.append(rule)
+            }
+        }
+        if added.contains(where: { $0.kind == .base }) {
+            rules.removeAll { $0.cardId == cardId && $0.kind == .base && $0.status == .approved }
+        }
+        rules.append(contentsOf: added + pending)
+        let referenced = Set((added + pending).compactMap(\.capGroupId))
+        for group in fetch.capGroups where referenced.contains(group.id) {
+            if let i = capGroups.firstIndex(where: { $0.id == group.id }) {
+                capGroups[i] = group
+            } else {
+                capGroups.append(group)
+            }
+        }
+        if applyCardFields, let i = cards.firstIndex(where: { $0.id == cardId }) {
+            cards[i].statementDay = fetch.statementDay
+            cards[i].pointValueTHB = fetch.pointValueTHB
+        }
+        save()
+    }
+
+    func markRefreshed(month: String) {
+        lastPromoRefreshMonth = month
+        save()
+    }
 }

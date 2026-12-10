@@ -117,3 +117,19 @@ struct CapGroup: Identifiable, Codable, Equatable {
     var cardId: UUID
     var rewardCapTHB: Double
 }
+
+struct PromoSource: Equatable, Codable {
+    let title: String
+    let uri: String
+}
+
+/// One card's fetched promo data, awaiting review.
+struct PromoFetch: Equatable {
+    let cardId: UUID
+    var rules: [CardRule]
+    var capGroups: [CapGroup]
+    var statementDay: Int?
+    var pointValueTHB: Double?
+    var sources: [PromoSource]
+    var searchSuggestionsHTML: String?
+}
