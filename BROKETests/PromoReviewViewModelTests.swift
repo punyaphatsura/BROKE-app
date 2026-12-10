@@ -73,25 +73,6 @@ struct PromoReviewViewModelTests {
         #expect(seen[store.cards[1].id] == true)
     }
 
-    @Test func finish_appliesCardFieldsOnlyOnFirstSeeding() async {
-        let store = makeStore()
-        let card = store.cards[0]
-        var f = fetch(card, rules: [])
-        f.statementDay = 12
-        let vm = PromoReviewViewModel(cardStore: store) { c, _ in c.id == card.id ? f : fetch(c, rules: []) }
-        await vm.load()
-        vm.finish(now: Date())
-        #expect(store.cards[0].statementDay == 12)
-
-        var base = rule(card, kind: .base); base.status = .approved
-        store.rules = [base]
-        store.cards[0].statementDay = 5
-        let vm2 = PromoReviewViewModel(cardStore: store) { c, _ in c.id == card.id ? f : fetch(c, rules: []) }
-        await vm2.load()
-        vm2.finish(now: Date())
-        #expect(store.cards[0].statementDay == 5)
-    }
-
     @Test func updateAndDelete_mutateFetchAndClearFlags() async {
         let store = makeStore()
         let card = store.cards[0]
@@ -112,6 +93,42 @@ struct PromoReviewViewModelTests {
         guard case .loaded(let h) = vm.states[card.id] else { Issue.record("not loaded"); return }
         #expect(h.rules.isEmpty)
         #expect(vm.approved.isEmpty)
+    }
+
+    @Test func proposedCardFields_shownOnlyWithBaseRule() {
+        let card = makeStore().cards[0]
+        let vm = PromoReviewViewModel(cardStore: makeStore())
+        var f = fetch(card, rules: [rule(card, kind: .base)])
+        f.pointValueTHB = 0.2; f.statementDay = 25
+        #expect(vm.proposedCardFields(f) == "มูลค่าแต้ม 0.2฿ · ตัดรอบวันที่ 25 — ใช้เมื่ออนุมัติกฎปกติ")
+        f.rules = [rule(card)]
+        #expect(vm.proposedCardFields(f) == nil)
+    }
+
+    @Test func finish_noBaseApproved_leavesOwnerPointValue() async {
+        let store = makeStore()
+        var card = store.cards[0]
+        card.pointValueTHB = 0.1
+        try? store.updateCard(card)
+        let base = rule(card, kind: .base), promo = rule(card)
+        var f = fetch(card, rules: [base, promo]); f.pointValueTHB = 0.2
+        let vm = PromoReviewViewModel(cardStore: store) { c, _ in c.id == card.id ? f : fetch(c, rules: []) }
+        await vm.load()
+        vm.approved = [promo.id]
+        vm.finish(now: Date())
+        #expect(store.cards[0].pointValueTHB == 0.1)
+    }
+
+    @Test func finish_baseApproved_appliesPointValue() async {
+        let store = makeStore()
+        let card = store.cards[0]
+        let base = rule(card, kind: .base)
+        var f = fetch(card, rules: [base]); f.pointValueTHB = 0.2
+        let vm = PromoReviewViewModel(cardStore: store) { c, _ in c.id == card.id ? f : fetch(c, rules: []) }
+        await vm.load()
+        vm.approved = [base.id]
+        vm.finish(now: Date())
+        #expect(store.cards[0].pointValueTHB == 0.2)
     }
 
     @Test func describe_formatsThaiLine() {

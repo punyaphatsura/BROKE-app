@@ -140,9 +140,14 @@ final class PromoReviewViewModel: ObservableObject {
         states.values.contains { if case .failed = $0 { return true }; return false }
     }
 
-    /// Whether finishing would seed this card's statement day / point value (no approved base yet).
-    func seedsCardFields(_ fetch: PromoFetch) -> Bool {
-        (fetch.statementDay != nil || fetch.pointValueTHB != nil) && !hasApprovedBase(fetch.cardId)
+    /// The fetch's statement day / point value shown next to its base rules. They apply only once a base rule is approved.
+    func proposedCardFields(_ fetch: PromoFetch) -> String? {
+        guard fetch.rules.contains(where: { $0.kind == .base }) else { return nil }
+        var parts: [String] = []
+        if let v = fetch.pointValueTHB { parts.append("มูลค่าแต้ม \(Self.num(v))฿") }
+        if let d = fetch.statementDay { parts.append("ตัดรอบวันที่ \(d)") }
+        guard !parts.isEmpty else { return nil }
+        return parts.joined(separator: " · ") + " — ใช้เมื่ออนุมัติกฎปกติ"
     }
 
     func finish(now: Date = Date()) {
@@ -150,7 +155,7 @@ final class PromoReviewViewModel: ObservableObject {
             guard case .loaded(let fetch) = state else { continue }
             let valid = Set(fetch.rules.filter { issue(for: $0, in: fetch) == nil }.map(\.id))
             cardStore.applyReview(fetch, approvedIds: approved.intersection(valid),
-                                  applyCardFields: seedsCardFields(fetch), now: now)
+                                  now: now)
         }
         let allLoaded = !states.values.contains { if case .loaded = $0 { return false }; return true }
         if allLoaded && !states.isEmpty { cardStore.markRefreshed(month: Self.monthKey(now)) }

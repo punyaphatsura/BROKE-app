@@ -32,7 +32,7 @@ final class CardPromoService {
             guard let text = convResponse.text else {
                 throw NSError(domain: "CardPromo", code: 1, userInfo: [NSLocalizedDescriptionKey: "อ่านผลโปรไม่สำเร็จ · ลองอีกครั้ง"])
             }
-            var fetch = try Self.parse(text, cardId: card.id)
+            var fetch = try Self.parse(text, cardId: card.id, month: month)
             fetch.sources = (metadata?.groundingChunks ?? []).compactMap { chunk in
                 guard let web = chunk.web, let uri = web.uri else { return nil }
                 return PromoSource(title: web.title ?? uri, uri: uri)
@@ -148,7 +148,7 @@ final class CardPromoService {
         return cal.date(byAdding: .year, value: -543, to: d)
     }
 
-    static func parse(_ text: String, cardId: UUID) throws -> PromoFetch {
+    static func parse(_ text: String, cardId: UUID, month: Date) throws -> PromoFetch {
         let clean = stripBadUnicodeEscapes(text)
             .replacingOccurrences(of: "```json", with: "")
             .replacingOccurrences(of: "```", with: "")
@@ -174,6 +174,17 @@ final class CardPromoService {
         var groupOrder: [String] = []
         var unknown: Set<UUID> = []
         var unknownKinds: Set<UUID> = []
+        // Unique per fetch so a new fetch can never overwrite or revive an older fetch's cap group.
+        let token = UUID().uuidString
+        var nameOnly: [(index: Int, gid: String)] = []
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = bangkok
+        let monthEnd: Date? = {
+            guard let days = cal.range(of: .day, in: .month, for: month) else { return nil }
+            var c = cal.dateComponents([.year, .month], from: month)
+            c.day = days.upperBound - 1
+            return cal.date(from: c)
+        }()
 
         for raw in payload.rules ?? [] {
             var rule = CardRule(
@@ -198,31 +209,35 @@ final class CardPromoService {
                 }
             }
             rule.stacksOnBase = raw.stacks_on_base ?? false
-            rule.minSpendPerTxn = raw.min_spend_per_txn
+            rule.minSpendPerTxn = raw.min_spend_per_txn.flatMap { $0 > 0 ? $0 : nil }
             rule.validFrom = raw.valid_from.flatMap { Self.ceDate($0, df) }
             rule.validTo = raw.valid_to.flatMap { Self.ceDate($0, df) }
+            // A promo with no stated end never lingers: it ends with the fetch month.
+            if rule.kind == .promo && rule.validTo == nil { rule.validTo = monthEnd }
             rule.requiresRegistration = raw.requires_registration ?? false
             rule.note = raw.note_th ?? ""
             rule.sourceURL = raw.source_url
 
-            if let cap = raw.cap_thb {
+            if let cap = raw.cap_thb, cap > 0 {
                 let name = raw.cap_group.flatMap { $0.isEmpty ? nil : $0 } ?? rule.id.uuidString
-                let gid = "\(cardId.uuidString):\(name)"
+                let gid = "\(cardId.uuidString):\(token):\(name)"
                 rule.capGroupId = gid
                 if groups[gid] == nil { groupOrder.append(gid) }
                 groups[gid] = CapGroup(id: gid, cardId: cardId, rewardCapTHB: cap)
             } else if let name = raw.cap_group, !name.isEmpty {
-                rule.capGroupId = "\(cardId.uuidString):\(name)"
+                nameOnly.append((rules.count, "\(cardId.uuidString):\(token):\(name)"))
             }
             rules.append(rule)
         }
+        // A named group without a cap in this fetch stays uncapped.
+        for ref in nameOnly where groups[ref.gid] != nil { rules[ref.index].capGroupId = ref.gid }
 
         return PromoFetch(
             cardId: cardId,
             rules: rules,
             capGroups: groupOrder.compactMap { groups[$0] },
-            statementDay: payload.statement_day,
-            pointValueTHB: payload.point_value_thb,
+            statementDay: payload.statement_day.flatMap { (1...31).contains($0) ? $0 : nil },
+            pointValueTHB: payload.point_value_thb.flatMap { $0 > 0 ? $0 : nil },
             sources: [],
             searchSuggestionsHTML: nil,
             unknownCategoryRuleIds: unknown,
@@ -233,8 +248,13 @@ final class CardPromoService {
     /// `unknownCategory`/`unknownKind` come from `PromoFetch.unknownCategoryRuleIds`/`unknownKindRuleIds`; the rule no longer carries the raw string.
     static func validationIssue(_ rule: CardRule, unknownCategory: Bool = false, unknownKind: Bool = false) -> String? {
         if unknownKind { return "ต้องแก้ไข: ประเภทไม่รู้จัก" }
-        if rule.kind != .info && rule.reward == nil { return "ต้องแก้ไข: ไม่มีอัตรารางวัล" }
-        if unknownCategory { return "หมวดไม่รู้จัก" }
+        if rule.kind != .info {
+            switch rule.reward {
+            case nil: return "ต้องแก้ไข: ไม่มีอัตรารางวัล"
+            case .cashbackPercent(let v)?, .pointsPerTHB(let v)?: if v <= 0 { return "ต้องแก้ไข: ไม่มีอัตรารางวัล" }
+            }
+        }
+        if unknownCategory { return "ต้องแก้ไข: หมวดไม่รู้จัก" }
         return nil
     }
 }

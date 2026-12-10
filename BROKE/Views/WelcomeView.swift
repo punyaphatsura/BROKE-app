@@ -134,7 +134,7 @@ struct WelcomeView: View {
         Task {
             do {
                 let content = try CSVImportService.readFile(at: url)
-                importResult = try await importService.importCSV(content: content, into: transactionStore, cardLookup: { cardStore.card(forLabel: $0)?.id })
+                importResult = try await importService.importCSV(content: content, into: transactionStore, cardLookup: { cardStore.card(forLabel: $0, includeInactive: true)?.id })
             } catch {
                 errorMessage = error.localizedDescription
             }

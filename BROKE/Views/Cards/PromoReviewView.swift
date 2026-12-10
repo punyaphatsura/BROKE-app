@@ -80,15 +80,8 @@ private struct PromoReviewContent: View {
 
     @ViewBuilder
     private func loaded(_ fetch: PromoFetch) -> some View {
-        if vm.seedsCardFields(fetch) {
-            VStack(alignment: .leading, spacing: 2) {
-                if let day = fetch.statementDay {
-                    Text("วันตัดรอบ: วันที่ \(day)").font(.jakarta(12)).foregroundStyle(theme.muted)
-                }
-                if let v = fetch.pointValueTHB {
-                    Text("มูลค่าแต้ม: \(PromoReviewViewModel.num(v))฿/แต้ม").font(.jakarta(12)).foregroundStyle(theme.muted)
-                }
-            }
+        if let text = vm.proposedCardFields(fetch) {
+            Text(text).font(.jakarta(12)).foregroundStyle(theme.muted)
         }
         if fetch.rules.isEmpty {
             Text("ไม่พบโปรโมชั่น").font(.jakarta(13)).foregroundStyle(theme.muted)

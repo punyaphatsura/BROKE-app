@@ -92,7 +92,7 @@ class SettingsViewModel: ObservableObject {
         Task {
             importMessage = "Analyzing..."
             do {
-                let result = try await csvService.importCSV(content: fileContent, into: store, cardLookup: { cardStore.card(forLabel: $0)?.id })
+                let result = try await csvService.importCSV(content: fileContent, into: store, cardLookup: { cardStore.card(forLabel: $0, includeInactive: true)?.id })
                 importMessage = "Success: \(result.added) added, \(result.updated) updated."
             } catch {
                 errorMessage = "Import Failed: \(error.localizedDescription)"

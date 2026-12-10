@@ -8,6 +8,8 @@ import Combine
 
 enum CardStoreError: Error, Equatable {
     case duplicateAlias(String)
+    /// The pending rule still has a validation issue (message is the Thai issue text).
+    case ruleNotApprovable(String)
 }
 
 final class CardStore: ObservableObject {
@@ -65,9 +67,9 @@ final class CardStore: ObservableObject {
         }
     }
 
-    /// Active cards only.
-    func card(forLabel label: String) -> CreditCard? {
-        cards.first { $0.isActive && $0.matches(label: label) }
+    /// Active cards only, unless `includeInactive` (CSV restore keeps a deactivated card's links).
+    func card(forLabel label: String, includeInactive: Bool = false) -> CreditCard? {
+        cards.first { (includeInactive || $0.isActive) && $0.matches(label: label) }
     }
 
     /// Throws if the card's name or any alias equals another card's name or alias (case-insensitive).
@@ -130,6 +132,24 @@ final class CardStore: ObservableObject {
         save()
     }
 
+    /// Approves a stored pending rule. Throws while it still has a validation issue. A duplicate of an
+    /// approved rule is dropped instead; an approved base replaces the card's other approved bases.
+    func approveRule(id: UUID) throws {
+        guard let index = rules.firstIndex(where: { $0.id == id }) else { return }
+        var rule = rules[index]
+        if let issue = CardPromoService.validationIssue(rule) { throw CardStoreError.ruleNotApprovable(issue) }
+        if isDuplicateOfApproved(rule) {
+            rules.remove(at: index)
+        } else {
+            rule.status = .approved
+            if rule.kind == .base {
+                rules.removeAll { $0.cardId == rule.cardId && $0.kind == .base && $0.status == .approved && $0.id != id }
+            }
+            if let i = rules.firstIndex(where: { $0.id == id }) { rules[i] = rule }
+        }
+        save()
+    }
+
     func deleteRule(id: UUID) {
         rules.removeAll { $0.id == id }
         save()
@@ -161,7 +181,8 @@ final class CardStore: ObservableObject {
     }
 
     /// Merges one card's reviewed fetch. Other cards are untouched.
-    func applyReview(_ fetch: PromoFetch, approvedIds: Set<UUID>, applyCardFields: Bool,
+    /// Statement day / point value from the fetch apply only when a base rule of it is approved.
+    func applyReview(_ fetch: PromoFetch, approvedIds: Set<UUID>,
                      now: Date, calendar: Calendar = .current) {
         let cardId = fetch.cardId
         let today = calendar.startOfDay(for: now)
@@ -176,14 +197,19 @@ final class CardStore: ObservableObject {
         var added: [CardRule] = []
         var pending: [CardRule] = []
         var keptBaseIds = Set<UUID>()
+        var baseApproved = false
         for var rule in fetch.rules where rule.cardId == cardId {
             let dups = approvedDuplicates(of: rule, calendar: calendar)
             if !dups.isEmpty {
-                if rule.kind == .base { keptBaseIds.formUnion(dups.map(\.id)) }
+                if rule.kind == .base {
+                    keptBaseIds.formUnion(dups.map(\.id))
+                    if approvedIds.contains(rule.id) { baseApproved = true }
+                }
                 continue
             }
             if approvedIds.contains(rule.id) {
                 rule.status = .approved
+                if rule.kind == .base { baseApproved = true }
                 added.append(rule)
             } else {
                 rule.status = .pendingReview
@@ -194,15 +220,16 @@ final class CardStore: ObservableObject {
             rules.removeAll { $0.cardId == cardId && $0.kind == .base && $0.status == .approved && !keptBaseIds.contains($0.id) }
         }
         rules.append(contentsOf: added + pending)
-        let referenced = Set((added + pending).compactMap(\.capGroupId))
-        for group in fetch.capGroups where group.cardId == cardId && referenced.contains(group.id) {
-            if let i = capGroups.firstIndex(where: { $0.id == group.id }) {
-                capGroups[i] = group
-            } else {
+        // Group ids are unique per fetch. Approved rules own their group; pending ones only fill a gap.
+        for group in fetch.capGroups where group.cardId == cardId {
+            if added.contains(where: { $0.capGroupId == group.id }) {
+                if let i = capGroups.firstIndex(where: { $0.id == group.id }) { capGroups[i] = group } else { capGroups.append(group) }
+            } else if pending.contains(where: { $0.capGroupId == group.id }),
+                      !capGroups.contains(where: { $0.id == group.id }) {
                 capGroups.append(group)
             }
         }
-        if applyCardFields, let i = cards.firstIndex(where: { $0.id == cardId }) {
+        if baseApproved, let i = cards.firstIndex(where: { $0.id == cardId }) {
             if let day = fetch.statementDay { cards[i].statementDay = day }
             if let value = fetch.pointValueTHB { cards[i].pointValueTHB = value }
         }
