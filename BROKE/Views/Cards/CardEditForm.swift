@@ -16,6 +16,7 @@ struct CardEditForm: View {
     @State private var statementDay: Int?
     @State private var pointValue: Double?
     @State private var bank: Bank?
+    @State private var isActive: Bool
     @State private var error: String?
 
     init(card: CreditCard, isNew: Bool) {
@@ -27,6 +28,7 @@ struct CardEditForm: View {
         _statementDay = State(initialValue: card.statementDay)
         _pointValue = State(initialValue: card.pointValueTHB)
         _bank = State(initialValue: card.bank)
+        _isActive = State(initialValue: card.isActive)
     }
 
     private var banks: [Bank] {
@@ -54,6 +56,7 @@ struct CardEditForm: View {
                     Text("ไม่ระบุ").tag(Bank?.none)
                     ForEach(banks) { Text($0.rawValue).tag(Bank?.some($0)) }
                 }
+                Toggle("ใช้งานบัตรนี้", isOn: $isActive)
                 if let error { Text(error).foregroundStyle(.red).font(.jakarta(13)) }
             }
             .navigationTitle(isNew ? "เพิ่มบัตร" : "แก้ไขบัตร")
@@ -78,6 +81,7 @@ struct CardEditForm: View {
         card.statementDay = statementDay
         card.pointValueTHB = pointValue
         card.bank = banks.contains(where: { $0 == bank }) ? bank : nil
+        card.isActive = isActive
         do {
             if isNew { try cardStore.addCard(card) } else { try cardStore.updateCard(card) }
             dismiss()
