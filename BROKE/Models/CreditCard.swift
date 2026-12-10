@@ -134,4 +134,6 @@ struct PromoFetch: Equatable {
     var searchSuggestionsHTML: String?
     /// Rules whose `spend_category` was unknown and mapped to `.other`; the review screen flags them.
     var unknownCategoryRuleIds: Set<UUID> = []
+    /// Rules whose `kind` was unknown and mapped to `.info`.
+    var unknownKindRuleIds: Set<UUID> = []
 }

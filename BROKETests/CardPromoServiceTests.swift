@@ -106,4 +106,49 @@ struct CardPromoServiceTests {
     @Test func parse_invalidJSON_throws() {
         #expect(throws: (any Error).self) { try CardPromoService.parse("not json", cardId: cardId) }
     }
+
+    private func promo(type: String, value: String) throws -> CardRule {
+        let json = """
+        {"rules":[{"kind":"promo","spend_category":"dining","reward_type":\(type),"reward_value":\(value)}]}
+        """
+        return try CardPromoService.parse(json, cardId: cardId).rules[0]
+    }
+
+    @Test func parse_zeroOrNegativeReward_isNoReward() throws {
+        for v in ["0", "-5"] {
+            let r = try promo(type: "\"cashback_percent\"", value: v)
+            #expect(r.reward == nil)
+            #expect(CardPromoService.validationIssue(r) == "ต้องแก้ไข: ไม่มีอัตรารางวัล")
+        }
+    }
+
+    @Test func parse_typeWithNullValue_isNoReward() throws {
+        let r = try promo(type: "\"points_per_thb\"", value: "null")
+        #expect(r.reward == nil)
+        #expect(CardPromoService.validationIssue(r) == "ต้องแก้ไข: ไม่มีอัตรารางวัล")
+    }
+
+    @Test func parse_valueWithNullType_isNoReward() throws {
+        let r = try promo(type: "null", value: "5")
+        #expect(r.reward == nil)
+        #expect(CardPromoService.validationIssue(r) == "ต้องแก้ไข: ไม่มีอัตรารางวัล")
+    }
+
+    @Test func parse_unknownKind_becomesInfo_withIssue() throws {
+        let json = """
+        {"rules":[{"kind":"bonus","spend_category":"dining","reward_type":null,"reward_value":null}]}
+        """
+        let f = try CardPromoService.parse(json, cardId: cardId)
+        let r = f.rules[0]
+        #expect(r.kind == .info)
+        #expect(f.unknownKindRuleIds == [r.id])
+        #expect(CardPromoService.validationIssue(r, unknownKind: f.unknownKindRuleIds.contains(r.id)) == "ต้องแก้ไข: ประเภทไม่รู้จัก")
+        #expect(CardPromoService.validationIssue(r) == nil)
+    }
+
+    @Test func prompt_statesRewardUnits() {
+        let p = CardPromoService.prompt(searchName: "X", includeBase: false, month: Date())
+        #expect(p.contains("5 means 5%"))
+        #expect(p.contains("points per 1 THB"))
+    }
 }

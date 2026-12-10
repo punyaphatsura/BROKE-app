@@ -50,6 +50,8 @@ final class CardPromoService {
         }
         p += """
 
+        Units: for cashback_percent, reward_value is a percent number (5 means 5%, not 0.05). For points_per_thb, reward_value is points per 1 THB spent.
+
         Return ONLY the JSON, with no markdown and no other text, in exactly this shape:
         {"statement_day": int|null, "point_value_thb": number|null, "rules": [{"kind":"base|promo|info","spend_category":"dining|grocery|online|fuel|travel|transport|entertainment|departmentStore|overseas|other","merchants":[string],"reward_type":"cashback_percent|points_per_thb|null","reward_value":number|null,"stacks_on_base":bool,"min_spend_per_txn":number|null,"cap_group":string|null,"cap_thb":number|null,"valid_from":"yyyy-MM-dd"|null,"valid_to":"yyyy-MM-dd"|null,"requires_registration":bool,"note_th":string,"source_url":string|null}]}
         """
@@ -106,6 +108,7 @@ final class CardPromoService {
         var groups: [String: CapGroup] = [:]
         var groupOrder: [String] = []
         var unknown: Set<UUID> = []
+        var unknownKinds: Set<UUID> = []
 
         for raw in payload.rules ?? [] {
             var rule = CardRule(
@@ -113,6 +116,7 @@ final class CardPromoService {
                 kind: RuleKind(rawValue: raw.kind ?? "") ?? .info,
                 spendCategory: .other
             )
+            if RuleKind(rawValue: raw.kind ?? "") == nil { unknownKinds.insert(rule.id) }
             if let cat = raw.spend_category, let known = SpendCategory(rawValue: cat) {
                 rule.spendCategory = known
             } else {
@@ -121,7 +125,7 @@ final class CardPromoService {
             rule.merchants = (raw.merchants ?? [])
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
-            if let value = raw.reward_value {
+            if let value = raw.reward_value, value > 0 {
                 switch raw.reward_type {
                 case "cashback_percent": rule.reward = .cashbackPercent(value)
                 case "points_per_thb": rule.reward = .pointsPerTHB(value)
@@ -156,12 +160,14 @@ final class CardPromoService {
             pointValueTHB: payload.point_value_thb,
             sources: [],
             searchSuggestionsHTML: nil,
-            unknownCategoryRuleIds: unknown
+            unknownCategoryRuleIds: unknown,
+            unknownKindRuleIds: unknownKinds
         )
     }
 
-    /// `unknownCategory` comes from `PromoFetch.unknownCategoryRuleIds`; the rule no longer carries the raw string.
-    static func validationIssue(_ rule: CardRule, unknownCategory: Bool = false) -> String? {
+    /// `unknownCategory`/`unknownKind` come from `PromoFetch.unknownCategoryRuleIds`/`unknownKindRuleIds`; the rule no longer carries the raw string.
+    static func validationIssue(_ rule: CardRule, unknownCategory: Bool = false, unknownKind: Bool = false) -> String? {
+        if unknownKind { return "ต้องแก้ไข: ประเภทไม่รู้จัก" }
         if rule.kind != .info && rule.reward == nil { return "ต้องแก้ไข: ไม่มีอัตรารางวัล" }
         if unknownCategory { return "หมวดไม่รู้จัก" }
         return nil
