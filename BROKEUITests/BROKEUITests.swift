@@ -36,7 +36,9 @@ final class BROKEUITests: XCTestCase {
     func testLaunchPerformance() throws {
         // This measures how long it takes to launch your application.
         measure(metrics: [XCTApplicationLaunchMetric()]) {
-            XCUIApplication().launch()
+            let app = XCUIApplication()
+            app.launchArguments += ["-promoAutoFetchDisabled", "YES"]
+            app.launch()
         }
     }
 }
