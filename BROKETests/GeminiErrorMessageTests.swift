@@ -26,4 +26,10 @@ struct GeminiErrorMessageTests {
         let error = NSError(domain: "x", code: 429, userInfo: [NSLocalizedDescriptionKey: msg])
         #expect(SlipExtractionService.geminiErrorMessage(error) == msg)
     }
+
+    @Test func quotaNoticeSelection() {
+        #expect(QuotaNotice.from(errorMessage: Self.thai) == .creditsDepleted)
+        #expect(QuotaNotice.from(errorMessage: "429 quota exceeded") == .dailyLimit)
+        #expect(QuotaNotice.from(errorMessage: "Failed to parse Gemini response") == nil)
+    }
 }

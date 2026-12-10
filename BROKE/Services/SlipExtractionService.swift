@@ -29,6 +29,18 @@ struct SubTransactionLine: Equatable {
     let cardLabel: String?
 }
 
+/// Which copy the HomeView quota overlay shows for a slip-scan error message.
+enum QuotaNotice: Equatable {
+    case creditsDepleted
+    case dailyLimit
+
+    static func from(errorMessage: String) -> QuotaNotice? {
+        if errorMessage == SlipExtractionService.creditsDepletedMessage { return .creditsDepleted }
+        if errorMessage.contains("quota") || errorMessage.contains("429") || errorMessage.contains("RESOURCE_EXHAUSTED") { return .dailyLimit }
+        return nil
+    }
+}
+
 class SlipExtractionService: ObservableObject {
     @Published var isProcessing = false
     @Published var lastError: String?
@@ -140,9 +152,10 @@ class SlipExtractionService: ObservableObject {
                 DispatchQueue.main.async {
                     self.isProcessing = false
                     let errorMsg = Self.geminiErrorMessage(error)
+                    let depleted = Self.isCreditsDepleted(Self.rawGeminiMessage(error))
 
                     // Check for quota exceeded error
-                    if errorMsg == Self.creditsDepletedMessage {
+                    if depleted {
                         self.lastError = errorMsg
                     } else if errorMsg.contains("429") || errorMsg.contains("RESOURCE_EXHAUSTED") || errorMsg.contains("quota") {
                         self.showQuotaError = true
@@ -468,13 +481,15 @@ class SlipExtractionService: ObservableObject {
     }
 
     /// GenerateContentError.internalError hides the backend message (App Check 401, 429 quota, ...) behind "error 0".
-    static func geminiErrorMessage(_ error: Error) -> String {
-        let message: String
+    static func rawGeminiMessage(_ error: Error) -> String {
         if case GenerateContentError.internalError(let underlying) = error {
-            message = underlying.localizedDescription
-        } else {
-            message = error.localizedDescription
+            return underlying.localizedDescription
         }
+        return error.localizedDescription
+    }
+
+    static func geminiErrorMessage(_ error: Error) -> String {
+        let message = rawGeminiMessage(error)
         return isCreditsDepleted(message) ? creditsDepletedMessage : message
     }
 

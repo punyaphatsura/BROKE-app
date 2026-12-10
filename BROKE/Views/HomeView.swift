@@ -21,6 +21,7 @@ struct HomeView: View {
 
     @State private var newSlipsCount: Int = 0
     @State private var showingQuotaAlert = false
+    @State private var quotaNotice: QuotaNotice = .dailyLimit
     @State private var showStickyHeader = false
     @State private var stickyDate: Date = Date()
     @State private var stickyExpense: Double = 0
@@ -170,7 +171,8 @@ struct HomeView: View {
                 if let slipData { saveTransactionFromSlip(slipData) }
             }
             .onReceive(scannerViewModel.$errorMessage) { error in
-                if let error, error.contains("quota") || error.contains("429") || error.contains("RESOURCE_EXHAUSTED") {
+                if let error, let notice = QuotaNotice.from(errorMessage: error) {
+                    quotaNotice = notice
                     withMotion { showingQuotaAlert = true }
                     feedback.react(.quota, character: theme.character)
                 }
@@ -488,17 +490,19 @@ struct HomeView: View {
                         if theme.hasMascot {
                             MascotView(size: 52, mood: .sleepy)
                         } else {
-                            Image(systemName: "clock")
+                            Image(systemName: quotaNotice == .creditsDepleted ? "creditcard" : "clock")
                                 .font(.system(size: 26, weight: .medium))
                                 .foregroundStyle(theme.warnFg)
                         }
                     }
                     .frame(width: 64, height: 64)
                     .padding(.bottom, 4)
-                    Text("Daily limit reached")
+                    Text(quotaNotice == .creditsDepleted ? "Gemini credits ran out" : "Daily limit reached")
                         .font(.jakarta(18, .bold))
                         .foregroundStyle(theme.ink)
-                    Text("Gemini has read all the slips it can today. Slips with a QR code still work. Pull down tomorrow to read the rest.")
+                    Text(quotaNotice == .creditsDepleted
+                         ? "Top up in AI Studio (ai.studio/projects). Slips with a QR code still work."
+                         : "Gemini has read all the slips it can today. Slips with a QR code still work. Pull down tomorrow to read the rest.")
                         .font(.jakarta(14))
                         .foregroundStyle(theme.muted)
                         .multilineTextAlignment(.center)
