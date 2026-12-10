@@ -9,6 +9,7 @@ import SwiftUI
 struct SettingsView: View {
     @StateObject private var viewModel = SettingsViewModel()
     @EnvironmentObject var transactionStore: TransactionStore
+    @EnvironmentObject var cardStore: CardStore
     @EnvironmentObject var theme: ThemeManager
     @EnvironmentObject var feedback: FeedbackCenter
     @AppStorage("userName") private var userName: String = ""
@@ -69,7 +70,7 @@ struct SettingsView: View {
             switch result {
             case let .success(urls):
                 if let url = urls.first {
-                    viewModel.importCSV(from: url, into: transactionStore)
+                    viewModel.importCSV(from: url, into: transactionStore, cardStore: cardStore)
                 }
             case let .failure(error):
                 viewModel.errorMessage = "File selection failed: \(error.localizedDescription)"
@@ -275,7 +276,7 @@ struct SettingsView: View {
                 .disabled(viewModel.isImporting)
 
                 Button {
-                    if let url = viewModel.exportData(store: transactionStore) {
+                    if let url = viewModel.exportData(store: transactionStore, cardStore: cardStore) {
                         exportedFileURL = url
                         isShareSheetPresented = true
                     }

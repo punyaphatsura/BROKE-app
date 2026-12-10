@@ -10,7 +10,7 @@ import SwiftUI
 
 class CSVExportService {
 
-    func generateCSV(transactions: [Transaction]) -> String {
+    func generateCSV(transactions: [Transaction], cardName: (UUID) -> String? = { _ in nil }) -> String {
         var csvString = "Date,Time,Type,Category,Amount,Note,Sender,Receiver,Bank,RefID,Annual,SubTransactions,OneOff,Reimbursement,Reimbursed\n"
 
         // Fixed calendar/locale so the file re-imports correctly regardless of device settings
@@ -54,7 +54,7 @@ class CSVExportService {
             let bank = cleanString(transaction.bank?.rawValue ?? "-")
             let refId = cleanString(transaction.refId ?? "-")
             let annual = transaction.isAnnual ? "Yes" : "No"
-            let subs = cleanString(encodeSubTransactions(transaction.subTransactions, dateFormatter: dateFormatter))
+            let subs = cleanString(encodeSubTransactions(transaction.subTransactions, dateFormatter: dateFormatter, cardName: cardName))
             let oneOff = transaction.isOneOff ? "Yes" : "No"
             let reimbursement = transaction.reimbursement?.rawValue ?? "-"
             let reimbursed = transaction.isReimbursed ? "Yes" : "No"
@@ -69,16 +69,25 @@ class CSVExportService {
     /// Encodes sub-transactions as `Category|Amount|Note[|yyyy-MM-dd[|claim|Yes]];...` so a transaction stays on one row.
     /// The date part is only written when the sub-transaction has its own date or a reimbursement flag
     /// (then it may be empty); the reimbursement parts only when the item is flagged.
-    /// `|` and `;` inside a note are replaced with spaces since they act as delimiters.
-    private func encodeSubTransactions(_ subs: [SubTransaction]?, dateFormatter: DateFormatter) -> String {
+    /// A sub-transaction with a card writes all 8 fields: `...|date|reimb|reimbFlag|cardName|spendCategory`,
+    /// with empty strings for absent earlier fields.
+    /// `|` and `;` inside a note or card name are replaced with spaces since they act as delimiters.
+    private func encodeSubTransactions(_ subs: [SubTransaction]?, dateFormatter: DateFormatter, cardName: (UUID) -> String?) -> String {
         guard let subs = subs, !subs.isEmpty else { return "" }
-        return subs.map { sub in
-            let note = sub.note
-                .replacingOccurrences(of: "|", with: " ")
+        func sanitize(_ s: String) -> String {
+            s.replacingOccurrences(of: "|", with: " ")
                 .replacingOccurrences(of: ";", with: " ")
                 .replacingOccurrences(of: "\n", with: " ")
+        }
+        return subs.map { sub in
+            let note = sanitize(sub.note)
             let base = "\(sub.categoryId.displayName)|\(String(format: "%.2f", sub.amount))|\(note)"
             let date = sub.date.map(dateFormatter.string(from:)) ?? ""
+            if let cardId = sub.cardId, let name = cardName(cardId) {
+                let kind = sub.reimbursement?.rawValue ?? ""
+                let flag = sub.reimbursement == nil ? "" : (sub.isReimbursed ? "Yes" : "No")
+                return "\(base)|\(date)|\(kind)|\(flag)|\(sanitize(name))|\(sub.spendCategory?.rawValue ?? "")"
+            }
             if let kind = sub.reimbursement {
                 return "\(base)|\(date)|\(kind.rawValue)|\(sub.isReimbursed ? "Yes" : "No")"
             }
@@ -97,8 +106,8 @@ class CSVExportService {
         return output
     }
 
-    func exportCSV(transactions: [Transaction]) -> URL? {
-        let csvData = generateCSV(transactions: transactions)
+    func exportCSV(transactions: [Transaction], cardName: (UUID) -> String? = { _ in nil }) -> URL? {
+        let csvData = generateCSV(transactions: transactions, cardName: cardName)
 
         let fileName = "BROKE_Export_\(Date().timeIntervalSince1970).csv"
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)

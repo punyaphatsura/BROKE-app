@@ -30,9 +30,9 @@ class SettingsViewModel: ObservableObject {
         setupObservers()
     }
 
-    func exportData(store: TransactionStore) -> URL? {
+    func exportData(store: TransactionStore, cardStore: CardStore) -> URL? {
         let transactions = store.getAllTransactions()
-        return exportService.exportCSV(transactions: transactions)
+        return exportService.exportCSV(transactions: transactions, cardName: { id in cardStore.cards.first { $0.id == id }?.name })
     }
 
     func setupObservers() {
@@ -74,7 +74,7 @@ class SettingsViewModel: ObservableObject {
         }
     }
 
-    func importCSV(from url: URL, into store: TransactionStore) {
+    func importCSV(from url: URL, into store: TransactionStore, cardStore: CardStore) {
         isImporting = true
         importMessage = "Reading file..."
         errorMessage = nil
@@ -92,7 +92,7 @@ class SettingsViewModel: ObservableObject {
         Task {
             importMessage = "Analyzing..."
             do {
-                let result = try await csvService.importCSV(content: fileContent, into: store)
+                let result = try await csvService.importCSV(content: fileContent, into: store, cardLookup: { cardStore.card(forLabel: $0)?.id })
                 importMessage = "Success: \(result.added) added, \(result.updated) updated."
             } catch {
                 errorMessage = "Import Failed: \(error.localizedDescription)"

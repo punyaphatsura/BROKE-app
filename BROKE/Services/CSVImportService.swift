@@ -52,10 +52,10 @@ class CSVImportService {
 
     /// Detects the file format, parses it, and writes the rows into `store`.
     @MainActor
-    func importCSV(content: String, into store: TransactionStore) async throws -> CSVImportResult {
+    func importCSV(content: String, into store: TransactionStore, cardLookup: (String) -> UUID? = { _ in nil }) async throws -> CSVImportResult {
         switch detectFormat(content: content) {
         case .broke:
-            return importBroke(parseBrokeCSV(content: content), into: store)
+            return importBroke(parseBrokeCSV(content: content, cardLookup: cardLookup), into: store)
         case .meowJod:
             let slips = try await parseCSV(content: content)
             var added = 0
@@ -130,7 +130,7 @@ class CSVImportService {
 
     /// Parses a CSV produced by `CSVExportService`. Columns are matched by header name so both the
     /// legacy 10-column file and the current 15-column file (Annual, SubTransactions, OneOff, Reimbursement, Reimbursed) are accepted.
-    func parseBrokeCSV(content: String) -> [Transaction] {
+    func parseBrokeCSV(content: String, cardLookup: (String) -> UUID? = { _ in nil }) -> [Transaction] {
         let lines = content.components(separatedBy: .newlines)
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         guard let headerLine = lines.first else { return [] }
@@ -193,7 +193,7 @@ class CSVImportService {
                 categoryId: expenseCategory,
                 incomeCategoryId: incomeCategory,
                 bank: bank,
-                subTransactions: parseSubTransactions(field("SubTransactions") ?? ""),
+                subTransactions: parseSubTransactions(field("SubTransactions") ?? "", cardLookup: cardLookup),
                 isAnnual: type == .expense && field("Annual") == "Yes",
                 isOneOff: type == .expense && field("OneOff") == "Yes",
                 reimbursement: reimbursement,
@@ -212,10 +212,10 @@ class CSVImportService {
         return date
     }
 
-    /// Inverse of `CSVExportService.encodeSubTransactions`: `Category|Amount|Note[|yyyy-MM-dd[|claim|Yes]];...`
-    private func parseSubTransactions(_ cell: String) -> [SubTransaction]? {
+    /// Inverse of `CSVExportService.encodeSubTransactions`: `Category|Amount|Note[|yyyy-MM-dd[|claim|Yes[|cardName|spendCategory]]];...`
+    private func parseSubTransactions(_ cell: String, cardLookup: (String) -> UUID?) -> [SubTransaction]? {
         let subs = cell.split(separator: ";").compactMap { entry -> SubTransaction? in
-            let parts = entry.split(separator: "|", maxSplits: 5, omittingEmptySubsequences: false).map(String.init)
+            let parts = entry.split(separator: "|", maxSplits: 7, omittingEmptySubsequences: false).map(String.init)
             guard parts.count >= 2, let amount = Double(parts[1]) else { return nil }
             let kind = parts.count > 4 ? Transaction.ReimbursementKind(rawValue: parts[4]) : nil
             return SubTransaction(
@@ -224,7 +224,9 @@ class CSVImportService {
                 note: parts.count > 2 ? parts[2] : "",
                 date: parts.count > 3 && !parts[3].isEmpty ? parseBrokeDate(parts[3], time: "") : nil,
                 reimbursement: kind,
-                isReimbursed: kind != nil && parts.count > 5 && parts[5] == "Yes"
+                isReimbursed: kind != nil && parts.count > 5 && parts[5] == "Yes",
+                cardId: parts.count > 6 && !parts[6].isEmpty ? cardLookup(parts[6]) : nil,
+                spendCategory: parts.count > 7 ? SpendCategory(rawValue: parts[7]) : nil
             )
         }
         return subs.isEmpty ? nil : subs

@@ -8,7 +8,7 @@ struct UIStateTests {
     /// A failed import must not leave a progress message behind (it rendered as a green success pill).
     @Test func failedImportClearsProgressMessage() {
         let vm = SettingsViewModel()
-        vm.importCSV(from: URL(fileURLWithPath: "/nonexistent/broke.csv"), into: TransactionStore())
+        vm.importCSV(from: URL(fileURLWithPath: "/nonexistent/broke.csv"), into: TransactionStore(), cardStore: CardStore(defaults: UserDefaults(suiteName: "UIStateTests")!))
         #expect(vm.importMessage == nil)
         #expect(vm.errorMessage != nil)
         #expect(vm.isImporting == false)

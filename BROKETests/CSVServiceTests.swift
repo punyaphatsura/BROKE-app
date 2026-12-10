@@ -284,3 +284,68 @@ struct CSVImportServiceTests {
         #expect(slips[0].categoryHint == "อาหาร")
     }
 }
+
+// MARK: - Sub-transaction card fields
+
+struct CSVCardFieldTests {
+    private let cardId = UUID()
+    private let service = CSVImportService()
+
+    private func tx(_ subs: [SubTransaction]) -> Transaction {
+        Transaction(amount: 100, description: "x", date: makeDate(2026, 1, 5, 12, 0),
+                    type: .expense, source: .manual, categoryId: .food, subTransactions: subs)
+    }
+
+    private func csv(_ cell: String) -> String {
+        "Date,Time,Type,Category,Amount,Note,Sender,Receiver,Bank,RefID,Annual,SubTransactions,OneOff,Reimbursement,Reimbursed\n"
+            + "2026-01-05,12:00,Expense,Food,100.00,x,-,-,-,-,No,\(cell),No,-,No\n"
+    }
+
+    @Test func subTransactionCard_roundTrips() {
+        let sub = SubTransaction(amount: 50, categoryId: .food, note: "gas", cardId: cardId, spendCategory: .fuel)
+        let out = CSVExportService().generateCSV(transactions: [tx([sub])], cardName: { $0 == cardId ? "KTC Digital Platinum Mastercard" : nil })
+        #expect(out.contains("Food|50.00|gas||||KTC Digital Platinum Mastercard|fuel"))
+        let subs = service.parseBrokeCSV(content: out, cardLookup: { $0 == "KTC Digital Platinum Mastercard" ? cardId : nil }).first?.subTransactions ?? []
+        #expect(subs.count == 1)
+        #expect(subs[0].cardId == cardId && subs[0].spendCategory == .fuel)
+        #expect(subs[0].date == nil && subs[0].reimbursement == nil && subs[0].isReimbursed == false)
+    }
+
+    @Test func subTransactionCard_withDateAndReimbursement_roundTrips() {
+        let sub = SubTransaction(amount: 50, categoryId: .food, date: makeDate(2026, 1, 3, 0, 0),
+                                 reimbursement: .claim, isReimbursed: true, cardId: cardId, spendCategory: .dining)
+        let out = CSVExportService().generateCSV(transactions: [tx([sub])], cardName: { _ in "Card A" })
+        let subs = service.parseBrokeCSV(content: out, cardLookup: { _ in cardId }).first?.subTransactions ?? []
+        #expect(subs[0].cardId == cardId && subs[0].spendCategory == .dining)
+        #expect(subs[0].reimbursement == .claim && subs[0].isReimbursed == true && subs[0].date != nil)
+    }
+
+    @Test func cardName_stripsDelimiters() {
+        let sub = SubTransaction(amount: 50, categoryId: .food, cardId: cardId, spendCategory: .other)
+        let out = CSVExportService().generateCSV(transactions: [tx([sub])], cardName: { _ in "A|B;C" })
+        #expect(out.contains("|A B C|other"))
+    }
+
+    @Test func subWithoutCard_isByteIdenticalToLegacy() {
+        let subs = [SubTransaction(amount: 150, categoryId: .food, note: "Noodles"),
+                    SubTransaction(amount: 20, categoryId: .food, note: "n", date: makeDate(2026, 1, 3, 0, 0)),
+                    SubTransaction(amount: 30, categoryId: .food, note: "r", reimbursement: .loan, isReimbursed: false)]
+        let out = CSVExportService().generateCSV(transactions: [tx(subs)], cardName: { _ in "Card A" })
+        #expect(out.contains("Food|150.00|Noodles;Food|20.00|n|2026-01-03;Food|30.00|r||loan|No,"))
+    }
+
+    @Test func oldSubTransactionCell_importsWithNilCard() {
+        let out = csv("\"Food|34.00|กะเพรา;Food|34.00|x|2026-10-01|claim|Yes\"")
+        let subs = service.parseBrokeCSV(content: out, cardLookup: { _ in cardId }).first?.subTransactions ?? []
+        #expect(subs.count == 2)
+        #expect(subs.allSatisfy { $0.cardId == nil && $0.spendCategory == nil })
+        #expect(subs[1].reimbursement == .claim && subs[1].isReimbursed == true)
+    }
+
+    @Test func unknownCardName_importsNil() {
+        let out = csv("Food|34.00|x|||Premier|fuel")
+        let subs = service.parseBrokeCSV(content: out, cardLookup: { _ in nil }).first?.subTransactions ?? []
+        #expect(subs.count == 1)
+        #expect(subs[0].cardId == nil)
+    }
+}

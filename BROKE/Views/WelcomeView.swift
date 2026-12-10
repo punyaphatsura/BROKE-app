@@ -8,6 +8,7 @@ import SwiftUI
 /// First-launch screen: restore a CSV export from a previous phone, or start with an empty ledger.
 struct WelcomeView: View {
     @EnvironmentObject var transactionStore: TransactionStore
+    @EnvironmentObject var cardStore: CardStore
     @EnvironmentObject var theme: ThemeManager
     var onFinished: () -> Void
 
@@ -133,7 +134,7 @@ struct WelcomeView: View {
         Task {
             do {
                 let content = try CSVImportService.readFile(at: url)
-                importResult = try await importService.importCSV(content: content, into: transactionStore)
+                importResult = try await importService.importCSV(content: content, into: transactionStore, cardLookup: { cardStore.card(forLabel: $0)?.id })
             } catch {
                 errorMessage = error.localizedDescription
             }
