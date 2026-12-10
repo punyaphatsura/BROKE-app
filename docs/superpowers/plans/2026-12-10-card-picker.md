@@ -268,6 +268,8 @@ Per category, each active card contributes its best option, chosen with `applica
 
 ### Task 9: `CardPromoService`, the grounded fetch and parse
 
+**Task 1 finding (2026-12-10):** a grounded gemini-2.5-flash call on the paid tier (AI Studio Prepay) returns 3 sources plus `searchEntryPoint.renderedContent`. `responseSchema` + `.googleSearch()` does not error, but it returns no grounding metadata, so use JSON-in-prompt (as implemented). The free tier returns 429 for grounding.
+
 **Files:**
 - Create: `BROKE/Services/CardPromoService.swift`
 - Test: `BROKETests/CardPromoServiceTests.swift`
