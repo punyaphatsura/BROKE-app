@@ -23,6 +23,10 @@ enum CardRewards {
         var asOf: Date?
     }
 
+    /// A group is used up once it is within half a satang of its cap, so floating sums
+    /// (e.g. 100 × 0.1 = 9.99999999999998) still count. A cap ≤ 0.005 is exhausted from the start.
+    static func isExhausted(earned: Double, cap: Double) -> Bool { earned >= cap - 0.005 }
+
     /// Every sub-transaction paid with a card. Date: `sub.date ?? parent.date`.
     /// Category: `sub.spendCategory ?? .defaultFor(sub.categoryId)`. Merchant: `sub.note`.
     static func spends(from transactions: [Transaction]) -> [CardSpendItem] {
@@ -37,19 +41,23 @@ enum CardRewards {
     }
 
     /// The cap period containing `date`, as start..<end.
-    /// No `statementDay`: the calendar month. With `statementDay = d` (clamped to 1...28): from day d of the
-    /// month on or before `date` to day d of the following month.
+    /// No `statementDay`: the calendar month. With `statementDay = d`: from the cycle day of the month on or
+    /// before `date` to the cycle day of the following month. The cycle day of a month is `d` clamped to
+    /// 1...(that month's length), so d = 31 gives Feb 28/29 and Mar 31.
     static func capPeriod(for card: CreditCard, containing date: Date, calendar: Calendar = .current) -> DateInterval {
         guard let statementDay = card.statementDay else {
             return calendar.dateInterval(of: .month, for: date)!
         }
-        let d = min(max(statementDay, 1), 28)
-        var c = calendar.dateComponents([.year, .month, .day], from: date)
-        let onOrAfter = c.day! >= d
-        c.day = d
-        var start = calendar.date(from: c)!
-        if !onOrAfter { start = calendar.date(byAdding: .month, value: -1, to: start)! }
-        return DateInterval(start: start, end: calendar.date(byAdding: .month, value: 1, to: start)!)
+        let thisMonth = calendar.dateInterval(of: .month, for: date)!.start
+        func cycleDay(monthsFromThis offset: Int) -> Date {
+            let month = calendar.date(byAdding: .month, value: offset, to: thisMonth)!
+            let length = calendar.range(of: .day, in: .month, for: month)!.count
+            return calendar.date(byAdding: .day, value: min(max(statementDay, 1), length) - 1, to: month)!
+        }
+        let current = cycleDay(monthsFromThis: 0)
+        return date >= current
+            ? DateInterval(start: current, end: cycleDay(monthsFromThis: 1))
+            : DateInterval(start: cycleDay(monthsFromThis: -1), end: current)
     }
 
     /// True when `date` falls between the rule's `validFrom` and `validTo` days, both days inclusive.
@@ -114,13 +122,14 @@ enum CardRewards {
     /// Reward earned per capped group in each active card's current period (the one containing `now`).
     /// Spends are taken in ascending date order. Each one adds `min(amount × rate / 100, cap − earned)` to the
     /// group of every rule from `applicableRules`; a group that reaches its cap is exhausted, so later spends
-    /// fall to the next-best rule. Groups without a `CapGroup` are uncapped: not tracked, never exhausted.
+    /// fall to the next-best rule. A group with a cap ≤ 0.005 is exhausted from the start (`isExhausted`).
+    /// Groups without a `CapGroup` are uncapped: not tracked, never exhausted.
     /// `asOf` is the latest date over all `spends`, in period or not.
     static func usage(cards: [CreditCard], rules: [CardRule], capGroups: [CapGroup], spends: [CardSpendItem],
                       now: Date, calendar: Calendar = .current) -> CapUsage {
         let caps = Dictionary(capGroups.map { ($0.id, $0.rewardCapTHB) }, uniquingKeysWith: { first, _ in first })
         var earned: [String: Double] = [:]
-        var exhausted: Set<String> = []
+        var exhausted = Set(caps.filter { isExhausted(earned: 0, cap: $0.value) }.keys)
         for card in cards where card.isActive {
             let period = capPeriod(for: card, containing: now, calendar: calendar)
             let inPeriod = spends
@@ -132,7 +141,7 @@ enum CardRewards {
                           let rate = ratePercent(rule, card: card) else { continue }
                     let total = (earned[group] ?? 0) + min(spend.amount * rate / 100, cap - (earned[group] ?? 0))
                     earned[group] = total
-                    if total >= cap { exhausted.insert(group) }
+                    if isExhausted(earned: total, cap: cap) { exhausted.insert(group) }
                 }
             }
         }

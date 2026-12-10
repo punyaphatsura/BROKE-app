@@ -90,10 +90,23 @@ struct CardRewardsTests {
         #expect(on.end == day(2027, 1, 25, 0))
     }
 
-    @Test func capPeriod_statementDayOutOfRange_isClampedTo28() {
-        let p = CardRewards.capPeriod(for: card(statementDay: 31), containing: day(2027, 2, 27), calendar: bangkok)
-        #expect(p.start == day(2027, 1, 28, 0))
-        #expect(p.end == day(2027, 2, 28, 0))
+    @Test func capPeriod_statementDay31_clampsToEachMonthLength() {
+        let c = card(statementDay: 31)
+        let beforeFebEnd = CardRewards.capPeriod(for: c, containing: day(2027, 2, 27), calendar: bangkok)
+        #expect(beforeFebEnd.start == day(2027, 1, 31, 0))
+        #expect(beforeFebEnd.end == day(2027, 2, 28, 0))
+        let onFebEnd = CardRewards.capPeriod(for: c, containing: day(2027, 2, 28, 0), calendar: bangkok)
+        #expect(onFebEnd.start == day(2027, 2, 28, 0))
+        #expect(onFebEnd.end == day(2027, 3, 31, 0))
+        let lateMarch = CardRewards.capPeriod(for: c, containing: day(2027, 3, 30, 23), calendar: bangkok)
+        #expect(lateMarch.start == day(2027, 2, 28, 0))
+        #expect(lateMarch.end == day(2027, 3, 31, 0))
+    }
+
+    @Test func capPeriod_statementDay30_leapFebruary() {
+        let p = CardRewards.capPeriod(for: card(statementDay: 30), containing: day(2028, 3, 1), calendar: bangkok)
+        #expect(p.start == day(2028, 2, 29, 0))
+        #expect(p.end == day(2028, 3, 30, 0))
     }
 
     // MARK: isValid / ratePercent
@@ -240,6 +253,33 @@ struct CardRewardsTests {
                                   spends: [spend(active, 100, day(2026, 12, 2)), spend(inactive, 100, day(2026, 12, 2))],
                                   now: day(2026, 12, 10), calendar: bangkok)
         #expect(u.earned.isEmpty)
+    }
+
+    @Test func usage_manySmallSpends_floatingSumStillExhaustsCap() {
+        let c = card()
+        let base = rule(c, .base, .dining, cashback: 1, group: "b")
+        let promo = rule(c, .promo, .dining, cashback: 5, group: "g")
+        let caps = [CapGroup(id: "g", cardId: c.id, rewardCapTHB: 10),
+                    CapGroup(id: "b", cardId: c.id, rewardCapTHB: 1000)]
+        // 100 × (2฿ × 5% = 0.1฿) sums to 9.99999999999998 in floating point, not 10.
+        let spends = (0...100).map { spend(c, 2, day(2026, 12, 2).addingTimeInterval(Double($0) * 60)) }
+        let u = CardRewards.usage(cards: [c], rules: [base, promo], capGroups: caps, spends: spends,
+                                  now: day(2026, 12, 10), calendar: bangkok)
+        #expect(CardRewards.isExhausted(earned: u.earned["g"] ?? 0, cap: 10))
+        #expect(abs((u.earned["b"] ?? 0) - 0.02) < 1e-9)
+    }
+
+    @Test func usage_zeroCapGroup_isExhaustedFromStart() {
+        let c = card()
+        let base = rule(c, .base, .dining, cashback: 1, group: "b")
+        let promo = rule(c, .promo, .dining, cashback: 5, group: "z")
+        let caps = [CapGroup(id: "z", cardId: c.id, rewardCapTHB: 0),
+                    CapGroup(id: "b", cardId: c.id, rewardCapTHB: 1000)]
+        let u = CardRewards.usage(cards: [c], rules: [base, promo], capGroups: caps,
+                                  spends: [spend(c, 100, day(2026, 12, 2))],
+                                  now: day(2026, 12, 10), calendar: bangkok)
+        #expect(u.earned["z"] == nil)
+        #expect(u.earned["b"] == 1)
     }
 
     @Test func usage_asOf_isLatestCardSpendDate() {
