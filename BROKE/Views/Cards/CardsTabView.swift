@@ -240,7 +240,7 @@ struct CardsTabView: View {
     @ViewBuilder
     private func answer(_ sheet: CardSheetData, now: Date) -> some View {
         let rec = recommendation(sheet, now: now)
-        if sheet.cards.isEmpty {
+        if cardStore.cards.isEmpty {
             BezelCard {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("เพิ่มบัตรเพื่อเริ่ม").font(.jakarta(15, .semibold)).foregroundStyle(theme.ink)

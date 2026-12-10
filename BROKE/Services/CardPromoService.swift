@@ -6,7 +6,7 @@
 import FirebaseAILogic
 import Foundation
 
-/// Two Gemini calls per card: a Google Search grounded lookup, then a JSON conversion. Results are pending review; nothing is auto-approved.
+/// Two Gemini calls per card: a Google Search grounded lookup, then a JSON conversion. Results are stored as approved via `CardStore.applyFetch`, and the owner can hide them.
 final class CardPromoService {
     private static let bangkok = TimeZone(identifier: "Asia/Bangkok")!
 
