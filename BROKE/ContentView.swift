@@ -34,6 +34,7 @@ struct ContentView: View {
 #Preview {
     ContentView()
         .environmentObject(TransactionStore())
+        .environmentObject(CardStore())
         .environmentObject(PhotoService())
         .environmentObject(ThemeManager())
         .environmentObject(FeedbackCenter())

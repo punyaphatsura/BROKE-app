@@ -31,6 +31,7 @@ struct BROKEApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     @StateObject var transactionStore = TransactionStore()
+    @StateObject var cardStore = CardStore()
     @StateObject var photoService = PhotoService()
     @StateObject var themeManager = ThemeManager()
     @StateObject var feedback = FeedbackCenter()
@@ -50,6 +51,7 @@ struct BROKEApp: App {
             .motion(Motion.gentle, value: hasCompletedOnboarding || transactionStore.hadDataAtLaunch)
             .preferredColorScheme(themeManager.preferredColorScheme)
             .environmentObject(transactionStore)
+            .environmentObject(cardStore)
             .environmentObject(photoService)
             .environmentObject(themeManager)
             .environmentObject(feedback)

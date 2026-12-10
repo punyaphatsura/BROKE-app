@@ -1,0 +1,119 @@
+//
+//  CreditCard.swift
+//  BROKE
+//
+
+import Foundation
+
+/// Reward category for card rules. Separate from `ExpenseCategory`: card rewards follow merchant type.
+enum SpendCategory: String, Codable, CaseIterable, Identifiable {
+    case dining, grocery, online, fuel, travel, transport, entertainment, departmentStore, overseas, other
+
+    var id: String { rawValue }
+
+    var thaiName: String {
+        switch self {
+        case .dining: return "อาหาร"
+        case .grocery: return "ซูเปอร์มาร์เก็ต"
+        case .online: return "ออนไลน์"
+        case .fuel: return "น้ำมัน"
+        case .travel: return "ท่องเที่ยว"
+        case .transport: return "เดินทาง"
+        case .entertainment: return "บันเทิง"
+        case .departmentStore: return "ห้างสรรพสินค้า"
+        case .overseas: return "ต่างประเทศ"
+        case .other: return "อื่นๆ"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .dining: return "fork.knife"
+        case .grocery: return "cart"
+        case .online: return "bag"
+        case .fuel: return "fuelpump"
+        case .travel: return "airplane"
+        case .transport: return "car"
+        case .entertainment: return "film"
+        case .departmentStore: return "building.2"
+        case .overseas: return "globe"
+        case .other: return "ellipsis.circle"
+        }
+    }
+
+    static func defaultFor(_ c: ExpenseCategory) -> SpendCategory {
+        switch c {
+        case .food: return .dining
+        case .transport: return .transport
+        case .travel, .accommodation: return .travel
+        case .shopping, .subscription: return .online
+        case .entertainment: return .entertainment
+        default: return .other
+        }
+    }
+}
+
+struct CreditCard: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var name: String
+    var bank: Bank?
+    var searchName: String
+    var sheetAliases: [String] = []
+    var statementDay: Int?
+    var pointValueTHB: Double?
+    var isActive: Bool = true
+
+    /// Trim, lowercase, collapse whitespace runs. Used for every label comparison.
+    static func normalize(_ label: String) -> String {
+        label.lowercased()
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+    }
+
+    func matches(label: String) -> Bool {
+        let target = Self.normalize(label)
+        guard !target.isEmpty else { return false }
+        return ([name] + sheetAliases).contains { Self.normalize($0) == target }
+    }
+
+    /// Name without a trailing " Mastercard" / " Credit Card"; keeps the product part.
+    var shortName: String {
+        for suffix in [" Mastercard", " Credit Card"] where name.hasSuffix(suffix) {
+            return String(name.dropLast(suffix.count))
+        }
+        return name
+    }
+}
+
+enum Reward: Codable, Equatable {
+    case cashbackPercent(Double)
+    case pointsPerTHB(Double)
+}
+
+enum RuleKind: String, Codable { case base, promo, info }
+
+enum RuleStatus: String, Codable { case pendingReview, approved }
+
+struct CardRule: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var cardId: UUID
+    var kind: RuleKind
+    var spendCategory: SpendCategory
+    var merchants: [String] = []
+    var reward: Reward?
+    var stacksOnBase: Bool = false
+    var minSpendPerTxn: Double?
+    var capGroupId: String?
+    var validFrom: Date?
+    var validTo: Date?
+    var requiresRegistration: Bool = false
+    var note: String = ""
+    var sourceURL: String?
+    var status: RuleStatus = .pendingReview
+}
+
+struct CapGroup: Identifiable, Codable, Equatable {
+    var id: String
+    var cardId: UUID
+    var rewardCapTHB: Double
+}
