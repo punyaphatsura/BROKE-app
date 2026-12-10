@@ -168,19 +168,25 @@ struct SubTransaction: Identifiable, Codable, Equatable {
     /// This item alone was paid for someone else (the parent's own flag covers the whole transaction).
     var reimbursement: Transaction.ReimbursementKind? = nil
     var isReimbursed: Bool = false
+    /// Card used and its reward category. Metadata only: never part of any total.
+    var cardId: UUID? = nil
+    var spendCategory: SpendCategory? = nil
 
     init(amount: Double, categoryId: ExpenseCategory, note: String = "", date: Date? = nil,
-         reimbursement: Transaction.ReimbursementKind? = nil, isReimbursed: Bool = false) {
+         reimbursement: Transaction.ReimbursementKind? = nil, isReimbursed: Bool = false,
+         cardId: UUID? = nil, spendCategory: SpendCategory? = nil) {
         self.amount = amount
         self.categoryId = categoryId
         self.note = note
         self.date = date
         self.reimbursement = reimbursement
         self.isReimbursed = isReimbursed
+        self.cardId = cardId
+        self.spendCategory = spendCategory
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, amount, categoryId, note, date, reimbursement, isReimbursed
+        case id, amount, categoryId, note, date, reimbursement, isReimbursed, cardId, spendCategory
     }
 
     init(from decoder: Decoder) throws {
@@ -192,6 +198,8 @@ struct SubTransaction: Identifiable, Codable, Equatable {
         date = try container.decodeIfPresent(Date.self, forKey: .date)
         reimbursement = try container.decodeIfPresent(Transaction.ReimbursementKind.self, forKey: .reimbursement)
         isReimbursed = (try container.decodeIfPresent(Bool.self, forKey: .isReimbursed)) ?? false
+        cardId = try container.decodeIfPresent(UUID.self, forKey: .cardId)
+        spendCategory = try? container.decodeIfPresent(SpendCategory.self, forKey: .spendCategory)
     }
 }
 

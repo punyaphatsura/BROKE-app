@@ -19,6 +19,21 @@ private func ymd(_ date: Date?) -> [Int]? {
 
 struct SubTransactionModelTests {
 
+    @Test func decode_oldSubTransaction_hasNilCardFields() throws {
+        let json = #"{"amount": 10, "categoryId": "1", "note": "x"}"#.data(using: .utf8)!
+        let sub = try JSONDecoder().decode(SubTransaction.self, from: json)
+        #expect(sub.cardId == nil)
+        #expect(sub.spendCategory == nil)
+    }
+
+    @Test func encodeDecode_keepsCardFields() throws {
+        let id = UUID()
+        let original = SubTransaction(amount: 5, categoryId: .transport, cardId: id, spendCategory: .fuel)
+        let decoded = try JSONDecoder().decode(SubTransaction.self, from: JSONEncoder().encode(original))
+        #expect(decoded.cardId == id)
+        #expect(decoded.spendCategory == .fuel)
+    }
+
     @Test func decode_withoutDate_isNil() throws {
         let json = #"{"amount": 10, "categoryId": "1", "note": "x"}"#.data(using: .utf8)!
         let sub = try JSONDecoder().decode(SubTransaction.self, from: json)
@@ -35,6 +50,34 @@ struct SubTransactionModelTests {
 }
 
 struct SubTransactionLineParserTests {
+
+    @Test func joinGeminiResults_passesSpendCategoryAndCardLabel() {
+        let lines = SlipExtractionService.parseSubTransactionLines("One\t7/5/2026\tเดินทาง\tเติมแก๊ส\t387")
+        let json: [[String: Any]] = [["index": 1, "category": "transport", "spend_category": "fuel", "note": "เติมแก๊ส"]]
+        let results = SlipExtractionService.joinGeminiResults(json, lines: lines)
+        #expect(results.count == 1)
+        #expect(results[0].category == .transport)
+        #expect(results[0].spendCategory == .fuel)
+        #expect(results[0].cardLabel == "One")
+    }
+
+    @Test func joinGeminiResults_unknownSpendCategory_isNil() {
+        let lines = SlipExtractionService.parseSubTransactionLines("One\t7/5/2026\tเดินทาง\tเติมแก๊ส\t387")
+        let json: [[String: Any]] = [["index": 1, "category": "transport", "spend_category": "xyz", "note": "เติมแก๊ส"]]
+        let results = SlipExtractionService.joinGeminiResults(json, lines: lines)
+        #expect(results.count == 1)
+        #expect(results[0].spendCategory == nil)
+    }
+
+    @Test func resolveCards_unknownLabel_keepsLineAndReports() {
+        let id = UUID()
+        let items = ["One", "Premier", nil, "Premier"].map {
+            ParsedSubTransaction(category: .food, amount: 1, note: "", date: nil, cardLabel: $0, spendCategory: nil)
+        }
+        let r = SlipExtractionService.resolveCards(items) { $0 == "One" ? id : nil }
+        #expect(r.cardIds == [id, nil, nil, nil])
+        #expect(r.unknownLabels == ["Premier"])
+    }
 
     @Test func datedExample_parsesAllFourLines() {
         let text = "30/9/2026\tฟุ่มเฟือย\tspotify\t249\n1/10/2026\tฟุ่มเฟือย\tjett fitness\t1300\n1/10/2026\tอาหารทั่วไป\tมัทฉะ\t55\n1/10/2026\tอาหารทั่วไป\tกะเพรา\t34"

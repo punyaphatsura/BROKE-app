@@ -13,6 +13,7 @@ struct AddTransactionView: View {
     @EnvironmentObject var theme: ThemeManager
     @EnvironmentObject var transactionStore: TransactionStore
     @EnvironmentObject var feedback: FeedbackCenter
+    @EnvironmentObject var cardStore: CardStore
 
     let slipData: SlipData?
     let transactionToEdit: Transaction?
@@ -48,6 +49,8 @@ struct AddTransactionView: View {
         var date: Date? = nil
         var reimbursement: Transaction.ReimbursementKind? = nil
         var isReimbursed: Bool = false
+        var cardId: UUID? = nil
+        var spendCategory: SpendCategory? = nil
 
         /// What the amount works out to; it may hold a formula like "120+85×2".
         var value: Double? { AmountFormula.evaluate(amount) }
@@ -557,6 +560,7 @@ struct AddTransactionView: View {
                 .datePickerStyle(.compact)
                 .scaleEffect(0.85, anchor: .leading)
                 .opacity(draft.wrappedValue.date == nil ? 0.5 : 1)
+                subCardMenus(draft)
             }
 
             Button { openCalculator(.item(draft.wrappedValue.id)) } label: {
@@ -599,6 +603,47 @@ struct AddTransactionView: View {
             .accessibilityLabel("Remove item")
         }
         .padding(.vertical, 6)
+    }
+
+    /// Card used for this item and, once a card is set, its reward category. Metadata only.
+    private func subCardMenus(_ draft: Binding<DraftSubTransaction>) -> some View {
+        let card = cardStore.cards.first { $0.id == draft.wrappedValue.cardId }
+        let spend = draft.wrappedValue.spendCategory ?? .defaultFor(draft.wrappedValue.category)
+        return HStack(spacing: 6) {
+            Menu {
+                Button("ไม่ระบุบัตร") { withMotion(Motion.snappy) { draft.wrappedValue.cardId = nil } }
+                ForEach(cardStore.cards.filter(\.isActive)) { card in
+                    Button(card.shortName) { withMotion(Motion.snappy) { draft.wrappedValue.cardId = card.id } }
+                }
+            } label: {
+                Label(card?.shortName ?? "ไม่ระบุบัตร", systemImage: "creditcard")
+                    .font(.jakarta(11, .medium))
+                    .foregroundStyle(card == nil ? theme.muted : theme.accentText)
+                    .lineLimit(1)
+            }
+            .accessibilityLabel("บัตร: \(card?.shortName ?? "ไม่ระบุบัตร")")
+
+            if card != nil {
+                Menu {
+                    ForEach(SpendCategory.allCases) { option in
+                        Button { withMotion(Motion.snappy) { draft.wrappedValue.spendCategory = option } } label: {
+                            Label(option.thaiName, systemImage: option.icon)
+                        }
+                    }
+                } label: {
+                    Label(spend.thaiName, systemImage: spend.icon)
+                        .font(.jakarta(11, .medium))
+                        .foregroundStyle(theme.accentText)
+                        .lineLimit(1)
+                }
+                .accessibilityLabel("หมวดสิทธิ์บัตร: \(spend.thaiName)")
+            }
+        }
+    }
+
+    /// A new row inherits the previous row's card.
+    private func newDraft(amount: String = "") -> DraftSubTransaction {
+        DraftSubTransaction(amount: amount, cardId: draftSubTransactions.last?.cardId)
     }
 
     /// Per-item เบิกได้ / ให้ยืม, e.g. a group meal where friends owe their share.
@@ -857,7 +902,7 @@ struct AddTransactionView: View {
             // 2. Append: If we have room, and the last row is Valid/Filled, append new
             if currentUsed < mainTotal {
                 if let last = draftSubTransactions.last, let val = last.value, val > 0 {
-                    draftSubTransactions.append(DraftSubTransaction())
+                    draftSubTransactions.append(newDraft())
                 }
             }
 
@@ -876,7 +921,7 @@ struct AddTransactionView: View {
             if let idx = draftSubTransactions.indices.last, draftSubTransactions[idx].amount.isEmpty {
                 draftSubTransactions[idx].amount = AmountFormula.format(remainder)
             } else {
-                draftSubTransactions.append(DraftSubTransaction(amount: AmountFormula.format(remainder)))
+                draftSubTransactions.append(newDraft(amount: AmountFormula.format(remainder)))
             }
         }
     }
@@ -908,14 +953,19 @@ struct AddTransactionView: View {
                         withMotion { subTextParseError = "Could not parse any sub-transactions." }
                         return
                     }
+                    let resolved = SlipExtractionService.resolveCards(results) { cardStore.card(forLabel: $0)?.id }
                     let total = results.reduce(0.0) { $0 + $1.amount }
                     if (amountValue ?? 0) == 0 {
                         amount = total == total.rounded(.towardZero) ? String(Int(total)) : String(total)
                     }
                     withMotion {
-                        draftSubTransactions = results.map {
-                            let amtStr = $0.amount == $0.amount.rounded(.towardZero) ? String(Int($0.amount)) : String($0.amount)
-                            return DraftSubTransaction(amount: amtStr, category: $0.category, note: $0.note, date: $0.date)
+                        draftSubTransactions = results.enumerated().map { index, item in
+                            let amtStr = item.amount == item.amount.rounded(.towardZero) ? String(Int(item.amount)) : String(item.amount)
+                            return DraftSubTransaction(amount: amtStr, category: item.category, note: item.note, date: item.date,
+                                                       cardId: resolved.cardIds[index], spendCategory: item.spendCategory)
+                        }
+                        if !resolved.unknownLabels.isEmpty {
+                            subTextParseError = "ไม่รู้จักบัตร: " + resolved.unknownLabels.joined(separator: ", ")
                         }
                     }
                     handleDraftChange()
@@ -952,7 +1002,8 @@ struct AddTransactionView: View {
         if let subs = transaction.subTransactions {
             draftSubTransactions = subs.map {
                 DraftSubTransaction(amount: String($0.amount), category: $0.categoryId, note: $0.note, date: $0.date,
-                                    reimbursement: $0.reimbursement, isReimbursed: $0.isReimbursed)
+                                    reimbursement: $0.reimbursement, isReimbursed: $0.isReimbursed,
+                                    cardId: $0.cardId, spendCategory: $0.spendCategory)
             }
             // Only add empty row if there is remaining amount
             let subTotal = subs.reduce(0) { $0 + $1.amount }
@@ -972,7 +1023,9 @@ struct AddTransactionView: View {
             let valid = draftSubTransactions.compactMap { draft -> SubTransaction? in
                 guard let val = draft.value, val > 0 else { return nil }
                 return SubTransaction(amount: val, categoryId: draft.category, note: draft.note, date: draft.date,
-                                      reimbursement: draft.reimbursement, isReimbursed: draft.reimbursement != nil && draft.isReimbursed)
+                                      reimbursement: draft.reimbursement, isReimbursed: draft.reimbursement != nil && draft.isReimbursed,
+                                      cardId: draft.cardId,
+                                      spendCategory: draft.cardId == nil ? nil : (draft.spendCategory ?? .defaultFor(draft.category)))
             }
             return valid.isEmpty ? nil : valid
         }()

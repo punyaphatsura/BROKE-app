@@ -11,6 +11,15 @@ import SwiftUI
 import Vision
 
 /// One pasted sub-transaction line before Gemini maps its category. `index` is 1-based and is echoed back by Gemini.
+struct ParsedSubTransaction: Equatable {
+    let category: ExpenseCategory
+    let amount: Double
+    let note: String
+    let date: Date?
+    let cardLabel: String?
+    let spendCategory: SpendCategory?
+}
+
 struct SubTransactionLine: Equatable {
     let index: Int
     let date: Date?
@@ -389,10 +398,22 @@ class SlipExtractionService: ObservableObject {
         return result
     }
 
+    /// Maps each item's card label to a card id. Unknown labels keep the item (nil id) and are reported once, in first-seen order.
+    static func resolveCards(_ items: [ParsedSubTransaction], using lookup: (String) -> UUID?) -> (cardIds: [UUID?], unknownLabels: [String]) {
+        var unknown: [String] = []
+        let ids: [UUID?] = items.map { item in
+            guard let label = item.cardLabel else { return nil }
+            if let id = lookup(label) { return id }
+            if !unknown.contains(label) { unknown.append(label) }
+            return nil
+        }
+        return (ids, unknown)
+    }
+
     /// Matches Gemini's JSON elements back to the pasted lines by their echoed `index`, so a dropped
     /// or reordered element can never move a date onto the wrong item. Output follows line order.
     /// If no element has a readable index, falls back to matching by position when the counts match.
-    static func joinGeminiResults(_ json: [[String: Any]], lines: [SubTransactionLine]) -> [(category: ExpenseCategory, amount: Double, note: String, date: Date?)] {
+    static func joinGeminiResults(_ json: [[String: Any]], lines: [SubTransactionLine]) -> [ParsedSubTransaction] {
         let categoryMap: [String: ExpenseCategory] = [
             "food": .food, "transport": .transport, "accommodation": .accommodation,
             "entertainment": .entertainment, "shopping": .shopping, "health": .health,
@@ -419,11 +440,13 @@ class SlipExtractionService: ObservableObject {
             }
         }
 
-        func build(_ line: SubTransactionLine, _ item: [String: Any]) -> (category: ExpenseCategory, amount: Double, note: String, date: Date?)? {
+        func build(_ line: SubTransactionLine, _ item: [String: Any]) -> ParsedSubTransaction? {
             guard let key = item["category"] as? String,
                   let category = categoryMap[key] else { return nil }
             let note = item["note"] as? String ?? line.place
-            return (category: category, amount: line.amount, note: note, date: line.date)
+            let spend = (item["spend_category"] as? String).flatMap { SpendCategory(rawValue: $0) }
+            return ParsedSubTransaction(category: category, amount: line.amount, note: note, date: line.date,
+                                        cardLabel: line.cardLabel, spendCategory: spend)
         }
 
         if !anyReadableIndex && json.count == lines.count {
@@ -444,7 +467,7 @@ class SlipExtractionService: ObservableObject {
         return error.localizedDescription
     }
 
-    func parseSubTransactionsText(_ text: String) async throws -> [(category: ExpenseCategory, amount: Double, note: String, date: Date?)] {
+    func parseSubTransactionsText(_ text: String) async throws -> [ParsedSubTransaction] {
         // Pre-format: parse each line locally (dates included) before sending to Gemini
         let lines = Self.parseSubTransactionLines(text)
 
@@ -454,6 +477,7 @@ class SlipExtractionService: ObservableObject {
 
         let structuredLines = lines.map {
             "[\($0.index)] thai_category=\"\($0.thaiCategory)\" place=\"\($0.place)\" amount=\($0.amount)"
+                + ($0.cardLabel.map { " card=\"\($0)\"" } ?? "")
         }
 
         let prompt = """
@@ -480,11 +504,13 @@ class SlipExtractionService: ObservableObject {
         - ทำบุญ/บริจาค/วัด → merit
         - subscription/ค่าสมาชิก/รายเดือน/สตรีม/AI/spotify/netflix/youtube premium/icloud/chatgpt/claude → subscription
 
+        For items with a card, also give "spend_category": one of dining, grocery, online, fuel, travel, transport, entertainment, departmentStore, overseas, other (by place name: bts/mrt/taxi/grab→transport, เติมแก๊ส/น้ำมัน/ปตท→fuel, shopee/lazada/amz→online, เซเว่น/lotus/big c/makro/ข้าวสาร→grocery, restaurants and drinks→dining). Omit it for items without a card.
+
         Expense list (\(structuredLines.count) items):
         \(structuredLines.joined(separator: "\n"))
 
         Return ONLY a valid JSON array with exactly \(structuredLines.count) elements, no markdown.
-        Each element: {"index": <the number in brackets>, "category": "<key>", "amount": <number>, "note": "<place>"}
+        Each element: {"index": <the number in brackets>, "category": "<key>", "spend_category": "<key, only when the item has a card>", "amount": <number>, "note": "<place>"}
         """
 
         let response: GenerateContentResponse
