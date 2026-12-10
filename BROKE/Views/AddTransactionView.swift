@@ -192,6 +192,7 @@ struct AddTransactionView: View {
                 }
                 .toolbar(.hidden, for: .navigationBar)
             }
+            .geminiLowCreditAlert()
             .onAppear {
                 if let transaction = transactionToEdit {
                     populateFromTransaction(transaction)

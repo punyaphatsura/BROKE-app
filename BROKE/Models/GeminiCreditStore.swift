@@ -21,7 +21,7 @@ final class GeminiCreditStore: ObservableObject {
     static let shared = GeminiCreditStore()
     static let lowThresholdTHB = 20.0
 
-    /// nil until the first top-up. May go negative internally; display clamps at 0.
+    /// nil until the first top-up. Never negative: recordCall clamps at 0.
     @Published private(set) var remainingTHB: Double?
     @Published private(set) var costPerPromoFetchTHB: Double = 1.0
     @Published private(set) var costPerSlipParseTHB: Double = 0.2
@@ -83,13 +83,14 @@ final class GeminiCreditStore: ObservableObject {
         lastTopUp = date
         spends = []
         warnArmed = true
+        lowWarningPending = false
         saveAll()
     }
 
     func recordCall(_ kind: GeminiCallKind, at date: Date = .now) {
         guard let before = remainingTHB else { return }
         let cost = kind == .promoFetch ? costPerPromoFetchTHB : costPerSlipParseTHB
-        let after = before - cost
+        let after = max(0, before - cost)
         remainingTHB = after
         spends.append(Spend(date: date, amount: cost))
         if after < Self.lowThresholdTHB, warnArmed {
@@ -101,6 +102,7 @@ final class GeminiCreditStore: ObservableObject {
 
     func markDepleted() {
         remainingTHB = 0
+        warnArmed = false
         saveAll()
     }
 

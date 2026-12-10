@@ -182,4 +182,31 @@ struct GeminiCreditStoreTests {
         store.acknowledgeLowWarning()
         #expect(GeminiCreditStore(defaults: defaults).lowWarningPending == false)
     }
+
+    @Test func topUpAfterOvershootStartsFromZero() {
+        let store = GeminiCreditStore(defaults: makeDefaults())
+        try! store.recordTopUp(amountTHB: 1, date: day(0))
+        store.recordCall(.promoFetch, at: day(1))
+        store.recordCall(.promoFetch, at: day(1))
+        try! store.recordTopUp(amountTHB: 150, date: day(2))
+        #expect(store.remainingTHB == 150)
+    }
+
+    @Test func noWarningAfterDepletedWithoutTopUp() {
+        let store = GeminiCreditStore(defaults: makeDefaults())
+        store.markDepleted()
+        store.recordCall(.slipParse, at: day(1))
+        #expect(store.lowWarningPending == false)
+    }
+
+    @Test func topUpClearsPendingWarning() {
+        let defaults = makeDefaults()
+        let store = GeminiCreditStore(defaults: defaults)
+        try! store.recordTopUp(amountTHB: 25, date: day(0))
+        for _ in 0..<6 { store.recordCall(.promoFetch, at: day(1)) }
+        #expect(store.lowWarningPending == true)
+        try! store.recordTopUp(amountTHB: 100, date: day(2))
+        #expect(store.lowWarningPending == false)
+        #expect(GeminiCreditStore(defaults: defaults).lowWarningPending == false)
+    }
 }

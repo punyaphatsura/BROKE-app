@@ -47,6 +47,7 @@ private struct PromoReviewContent: View {
             .interactiveDismissDisabled(!vm.states.isEmpty)
         }
         .task { if vm.states.isEmpty { vm.start() } }
+        .geminiLowCreditAlert()
         .sheet(item: $editing) { target in
             CardRuleEditor(rule: target.rule, capTHB: target.cap) { rule, cap in
                 vm.update(rule, capTHB: cap)

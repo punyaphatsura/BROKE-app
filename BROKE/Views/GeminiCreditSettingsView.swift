@@ -137,3 +137,20 @@ struct GeminiCostSheet: View {
         }
     }
 }
+
+private struct GeminiLowCreditAlert: ViewModifier {
+    @EnvironmentObject var credit: GeminiCreditStore
+
+    func body(content: Content) -> some View {
+        content.alert("เครดิต Gemini ใกล้หมด", isPresented: .constant(credit.lowWarningPending)) {
+            Button("OK") { credit.acknowledgeLowWarning() }
+        } message: {
+            Text("เครดิต Gemini เหลือประมาณ \(Int(max(0, credit.remainingTHB ?? 0).rounded()))฿ · เติมที่ AI Studio (ai.studio/projects)")
+        }
+    }
+}
+
+extension View {
+    /// Shows the low-credit alert; attach at the root of any view (or sheet) that makes Gemini calls.
+    func geminiLowCreditAlert() -> some View { modifier(GeminiLowCreditAlert()) }
+}
