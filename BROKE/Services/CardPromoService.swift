@@ -89,9 +89,12 @@ final class CardPromoService {
         f.timeZone = bangkok
         f.dateFormat = "MMMM yyyy"
         var p = """
-        Search the web for credit card promotions in Thailand for the card "\(searchName)".
-        Return the promos valid during \(f.string(from: month)) in Thailand.
-        If a promo is not a per-transaction % or points rate (monthly spend thresholds, fixed-amount rewards, tiers on monthly total, caps in points), return it as kind "info" with a clear note_th.
+        From the findings below, extract the credit card rules for the card "\(searchName)" valid during \(f.string(from: month)) in Thailand.
+        Kinds:
+        - "promo": a time-limited per-transaction cashback % or points rate, often for a merchant or category, with valid_from/valid_to if stated.
+        - "base": the card's standing everyday earn rate.
+        - "info": anything not expressible as a per-transaction rate, such as monthly spend thresholds, fixed-amount rewards, or tiers on the monthly total (give a clear note_th).
+        valid_from/valid_to must use Gregorian (CE) years; subtract 543 from Buddhist-era (พ.ศ.) years.
         """
         if includeBase {
             p += "\nAlso return the card's standing base earn rates as kind \"base\", its point value in THB (point_value_thb), and statement_day if rewards are capped per statement cycle."
@@ -133,7 +136,16 @@ final class CardPromoService {
 
     /// Removes a backslash-u that is not followed by exactly 4 hex digits (the model sometimes emits one before Thai text).
     private static func stripBadUnicodeEscapes(_ text: String) -> String {
-        text.replacingOccurrences(of: #"\\u(?![0-9a-fA-F]{4})"#, with: "", options: .regularExpression)
+        text.replacingOccurrences(of: #"(?<!\\)((?:\\\\)*)\\u[0-9a-fA-F]{0,3}(?![0-9a-fA-F])"#, with: "$1", options: .regularExpression)
+    }
+
+    /// Parses yyyy-MM-dd; a Buddhist-era year (> 2400) is converted to CE.
+    private static func ceDate(_ s: String, _ df: DateFormatter) -> Date? {
+        guard let d = df.date(from: s) else { return nil }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = bangkok
+        guard cal.component(.year, from: d) > 2400 else { return d }
+        return cal.date(byAdding: .year, value: -543, to: d)
     }
 
     static func parse(_ text: String, cardId: UUID) throws -> PromoFetch {
@@ -187,8 +199,8 @@ final class CardPromoService {
             }
             rule.stacksOnBase = raw.stacks_on_base ?? false
             rule.minSpendPerTxn = raw.min_spend_per_txn
-            rule.validFrom = raw.valid_from.flatMap { df.date(from: $0) }
-            rule.validTo = raw.valid_to.flatMap { df.date(from: $0) }
+            rule.validFrom = raw.valid_from.flatMap { Self.ceDate($0, df) }
+            rule.validTo = raw.valid_to.flatMap { Self.ceDate($0, df) }
             rule.requiresRegistration = raw.requires_registration ?? false
             rule.note = raw.note_th ?? ""
             rule.sourceURL = raw.source_url

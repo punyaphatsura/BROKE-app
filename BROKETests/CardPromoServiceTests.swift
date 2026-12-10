@@ -155,7 +155,7 @@ struct CardPromoServiceTests {
     @Test func parse_invalidUnicodeEscape_isStripped() throws {
         let json = "{\"rules\":[{\"kind\":\"info\",\"spend_category\":\"other\",\"note_th\":\"\\u0บัตรเครดิต\"}]}"
         let f = try CardPromoService.parse(json, cardId: cardId)
-        #expect(f.rules[0].note == "0บัตรเครดิต" || f.rules[0].note.contains("บัตรเครดิต"))
+        #expect(f.rules[0].note == "บัตรเครดิต")
     }
 
     @Test func parse_validUnicodeEscape_kept() throws {
@@ -198,5 +198,25 @@ struct CardPromoServiceTests {
             #expect((error as NSError).code == 3)
         }
         #expect(throws: Never.self) { try CardPromoService.requireGrounding(chunkCount: 3) }
+    }
+
+    @Test func conversionPrompt_definesPromo_noSearchWording() {
+        let p = CardPromoService.conversionPrompt(searchName: "X", includeBase: true, month: Date(), findings: "F")
+        #expect(p.contains("\"promo\": a time-limited per-transaction"))
+        #expect(!p.contains("Search the web"))
+        #expect(p.contains("subtract 543"))
+    }
+
+    @Test func parse_buddhistEraDate_convertedToCE() throws {
+        let json = "{\"rules\":[{\"kind\":\"promo\",\"spend_category\":\"dining\",\"reward_type\":\"cashback_percent\",\"reward_value\":5,\"valid_from\":\"2569-12-01\",\"valid_to\":\"2569-12-31\"}]}"
+        let r = try CardPromoService.parse(json, cardId: cardId).rules[0]
+        #expect(r.validFrom == bangkokDate(2026, 12, 1))
+        #expect(r.validTo == bangkokDate(2026, 12, 31))
+    }
+
+    @Test func parse_escapedBackslashBeforeU_untouched() throws {
+        let json = "{\"rules\":[{\"kind\":\"info\",\"spend_category\":\"other\",\"note_th\":\"a\\\\users\"}]}"
+        let f = try CardPromoService.parse(json, cardId: cardId)
+        #expect(f.rules[0].note == "a\\users")
     }
 }
