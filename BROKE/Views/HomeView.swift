@@ -10,6 +10,7 @@ import PhotosUI
 import SwiftUI
 
 struct HomeView: View {
+    var openCards: () -> Void = {}
     @EnvironmentObject var transactionStore: TransactionStore
     @EnvironmentObject var photoService: PhotoService
     @EnvironmentObject var feedback: FeedbackCenter
@@ -120,7 +121,7 @@ struct HomeView: View {
                     monthSwitcher
                     VStack(spacing: 14) {
                         heroBalanceCard
-                        CardCheatSheetCard(isCurrentMonth: isViewingCurrentMonth)
+                        CardCheatSheetCard(isCurrentMonth: isViewingCurrentMonth, onOpen: openCards)
                         PendingReimbursementsCard()
                         if scannerViewModel.isProcessing && newSlipsCount > 0 {
                             scanProgressCard.liftTransition()

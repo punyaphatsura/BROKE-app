@@ -4,10 +4,12 @@ import SwiftUI
 struct ContentView: View {
     @State private var selectedTab = 0
     @EnvironmentObject var theme: ThemeManager
+    @EnvironmentObject var refresher: PromoRefresher
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            HomeView()
+            HomeView(openCards: { withMotion { selectedTab = 2 } })
                 .tag(0)
 
             NavigationStack {
@@ -15,8 +17,11 @@ struct ContentView: View {
             }
             .tag(1)
 
-            SettingsView()
+            CardsTabView()
                 .tag(2)
+
+            SettingsView()
+                .tag(3)
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
         .ignoresSafeArea(.container, edges: .bottom)  // top safe area respected; bottom ignored for full-bleed
@@ -29,11 +34,16 @@ struct ContentView: View {
         .toastHost()
         .overlay { CelebrationLayer() }
         .geminiLowCreditAlert()
+        .task { await refresher.runAutomatic() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await refresher.runAutomatic() } }
+        }
     }
 }
 
 #Preview {
     ContentView()
+        .environmentObject(PromoRefresher(cardStore: CardStore(defaults: UserDefaults(suiteName: "preview")!), autoFetchDisabled: true))
         .environmentObject(TransactionStore())
         .environmentObject(CardStore())
         .environmentObject(PhotoService())

@@ -31,12 +31,20 @@ struct BROKEApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     @StateObject var transactionStore = TransactionStore()
-    @StateObject var cardStore = CardStore()
+    @StateObject var cardStore: CardStore
+    @StateObject var promoRefresher: PromoRefresher
     @StateObject var photoService = PhotoService()
     @StateObject var themeManager = ThemeManager()
     @StateObject var feedback = FeedbackCenter()
     @StateObject var geminiCredit = GeminiCreditStore.shared
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+
+    init() {
+        // One CardStore and one PromoRefresher for the app's life: the refresher spends Gemini credit.
+        let store = CardStore()
+        _cardStore = StateObject(wrappedValue: store)
+        _promoRefresher = StateObject(wrappedValue: PromoRefresher(cardStore: store))
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -53,6 +61,7 @@ struct BROKEApp: App {
             .preferredColorScheme(themeManager.preferredColorScheme)
             .environmentObject(transactionStore)
             .environmentObject(cardStore)
+            .environmentObject(promoRefresher)
             .environmentObject(photoService)
             .environmentObject(themeManager)
             .environmentObject(feedback)

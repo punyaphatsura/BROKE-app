@@ -16,7 +16,8 @@ struct GlassTabBar: View {
     private let items: [TabItem] = [
         TabItem(tag: 0, label: "Home", icon: "house"),
         TabItem(tag: 1, label: "Insights", icon: "chart.pie"),
-        TabItem(tag: 2, label: "Me", icon: "person"),
+        TabItem(tag: 2, label: "Cards", icon: "creditcard"),
+        TabItem(tag: 3, label: "Me", icon: "person"),
     ]
 
     var body: some View {

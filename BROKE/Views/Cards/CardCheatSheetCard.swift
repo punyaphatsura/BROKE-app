@@ -8,6 +8,7 @@ import SwiftUI
 /// Home card: which credit card to use per spend category this month.
 struct CardCheatSheetCard: View {
     let isCurrentMonth: Bool
+    let onOpen: () -> Void
     @EnvironmentObject var cardStore: CardStore
     @EnvironmentObject var transactionStore: TransactionStore
     @EnvironmentObject var theme: ThemeManager
@@ -18,15 +19,18 @@ struct CardCheatSheetCard: View {
         let hasApproved = cardStore.approvedRules.contains { activeIds.contains($0.cardId) }
         if isCurrentMonth && hasApproved {
             let sheet = CardSheetData(cardStore: cardStore, transactions: transactionStore.getAllTransactions(), now: now)
-            BezelShell {
-                VStack(spacing: 0) {
-                    ForEach(Array(sheet.rows.prefix(3))) { row in recommendationRow(row) }
-                    footer(sheet)
+            Button(action: onOpen) {
+                BezelShell {
+                    VStack(spacing: 0) {
+                        ForEach(Array(sheet.rows.prefix(3))) { row in recommendationRow(row) }
+                        footer(sheet)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .bezelCore()
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .bezelCore()
             }
+            .buttonStyle(PressableStyle())
         }
     }
 
