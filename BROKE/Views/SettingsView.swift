@@ -16,8 +16,6 @@ struct SettingsView: View {
     @AppStorage("userName") private var userName: String = ""
     @State private var isRequestingAccess = false
     @State private var isImportingFile = false
-    @State private var isShowingCardSettings = false
-    @State private var isShowingPromoReview = false
     @State private var isShowingTopUp = false
     @State private var isShowingCosts = false
     @State private var exportedFileURL: URL?
@@ -40,7 +38,6 @@ struct SettingsView: View {
                 profile
                 themeSection
                 scanningSection
-                cardsSection
                 creditSection
                 dataSection
                 Text("BROKE \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
@@ -249,37 +246,6 @@ struct SettingsView: View {
             .padding(.horizontal, 16)
             .bezelCore()
         }
-    }
-
-    private var cardsSection: some View {
-        BezelShell(title: "บัตรเครดิต") {
-            VStack(spacing: 0) {
-                Button { isShowingCardSettings = true } label: {
-                    row("บัตรเครดิต") {
-                        Image(systemName: "chevron.right").font(.jakarta(12, .semibold)).foregroundStyle(theme.muted)
-                    }
-                }
-                .buttonStyle(.plain)
-                divider
-                // Presented from this tap only: opening it starts a billed Gemini fetch.
-                Button { isShowingPromoReview = true } label: {
-                    row("อัปเดตโปร") {
-                        Image(systemName: "chevron.right").font(.jakarta(12, .semibold)).foregroundStyle(theme.muted)
-                    }
-                }
-                .buttonStyle(.plain)
-                if cardStore.approvedRules.isEmpty {
-                    Text("ยังไม่มีข้อมูลบัตร · อัปเดตโปร")
-                        .font(.jakarta(12)).foregroundStyle(theme.muted)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.bottom, 12)
-                }
-            }
-            .padding(.horizontal, 16)
-            .bezelCore()
-        }
-        .sheet(isPresented: $isShowingCardSettings) { CreditCardSettingsView() }
-        .sheet(isPresented: $isShowingPromoReview) { PromoReviewView() }
     }
 
     private var creditSection: some View {
