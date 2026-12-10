@@ -1,0 +1,29 @@
+//
+//  GeminiErrorMessageTests.swift
+//  BROKETests
+//
+
+import Foundation
+import Testing
+@testable import BROKE
+
+struct GeminiErrorMessageTests {
+    static let depleted = "Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing"
+    static let thai = "เครดิต Gemini หมดแล้ว · เติมเงินที่ AI Studio (ai.studio/projects)"
+
+    @Test func detectsDepletedCredits() {
+        #expect(SlipExtractionService.isCreditsDepleted(Self.depleted))
+        #expect(!SlipExtractionService.isCreditsDepleted("429 RESOURCE_EXHAUSTED: Quota exceeded for metric generate_content_free_tier_requests"))
+    }
+
+    @Test func depletedErrorMapsToThaiMessage() {
+        let error = NSError(domain: "x", code: 429, userInfo: [NSLocalizedDescriptionKey: "429 RESOURCE_EXHAUSTED: " + Self.depleted])
+        #expect(SlipExtractionService.geminiErrorMessage(error) == Self.thai)
+    }
+
+    @Test func otherErrorsUnchanged() {
+        let msg = "429 RESOURCE_EXHAUSTED: Quota exceeded"
+        let error = NSError(domain: "x", code: 429, userInfo: [NSLocalizedDescriptionKey: msg])
+        #expect(SlipExtractionService.geminiErrorMessage(error) == msg)
+    }
+}

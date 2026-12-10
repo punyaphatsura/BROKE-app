@@ -142,7 +142,9 @@ class SlipExtractionService: ObservableObject {
                     let errorMsg = Self.geminiErrorMessage(error)
 
                     // Check for quota exceeded error
-                    if errorMsg.contains("429") || errorMsg.contains("RESOURCE_EXHAUSTED") || errorMsg.contains("quota") {
+                    if errorMsg == Self.creditsDepletedMessage {
+                        self.lastError = errorMsg
+                    } else if errorMsg.contains("429") || errorMsg.contains("RESOURCE_EXHAUSTED") || errorMsg.contains("quota") {
                         self.showQuotaError = true
                         self.lastError = "Gemini API quota exceeded. Please try again later."
                     } else {
@@ -459,12 +461,21 @@ class SlipExtractionService: ObservableObject {
         }
     }
 
+    static let creditsDepletedMessage = "เครดิต Gemini หมดแล้ว · เติมเงินที่ AI Studio (ai.studio/projects)"
+
+    static func isCreditsDepleted(_ message: String) -> Bool {
+        message.localizedCaseInsensitiveContains("credits are depleted")
+    }
+
     /// GenerateContentError.internalError hides the backend message (App Check 401, 429 quota, ...) behind "error 0".
     static func geminiErrorMessage(_ error: Error) -> String {
+        let message: String
         if case GenerateContentError.internalError(let underlying) = error {
-            return underlying.localizedDescription
+            message = underlying.localizedDescription
+        } else {
+            message = error.localizedDescription
         }
-        return error.localizedDescription
+        return isCreditsDepleted(message) ? creditsDepletedMessage : message
     }
 
     func parseSubTransactionsText(_ text: String) async throws -> [ParsedSubTransaction] {
