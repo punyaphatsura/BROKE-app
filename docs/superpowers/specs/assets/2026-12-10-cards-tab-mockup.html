@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BROKE · tab บัตร (mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #07080A; --shell: rgba(255,255,255,.04); --ring: rgba(255,255,255,.08);
+    --core: #111317; --core2: #171A1F; --ink: #F2F3F5; --muted: #8E949D;
+    --accent: #6E8BFF; --accentText: #8FA5FF; --onAccent: #050822;
+    --line: rgba(255,255,255,.07); --warn: #FF9A62; --warnBg: rgba(255,138,76,.16);
+    --ok: #3DD9FF; --pill: rgba(255,255,255,.06); --danger: #FF6B6B;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #1b1d22; color: var(--ink);
+    font-family: "Plus Jakarta Sans", -apple-system, "Sukhumvit Set", "Thonburi", sans-serif;
+    padding: 40px 32px 64px;
+  }
+  .page-head { max-width: 1300px; margin: 0 auto 28px; }
+  .page-head h1 { font-size: 22px; font-weight: 700; }
+  .page-head p { color: var(--muted); font-size: 14px; margin-top: 6px; max-width: 70ch; line-height: 1.55; }
+  .row { display: flex; gap: 40px; justify-content: center; flex-wrap: wrap; }
+  .col { width: 390px; }
+  .col h2 { font-size: 15px; font-weight: 700; margin-bottom: 4px; }
+  .col .why { font-size: 13px; color: var(--muted); line-height: 1.5; margin-bottom: 14px; min-height: 58px; }
+
+  /* phone */
+  .phone {
+    width: 390px; height: 844px; border-radius: 48px; background: var(--bg);
+    position: relative; overflow: hidden; box-shadow: 0 0 0 10px #2a2d33, 0 30px 80px rgba(0,0,0,.5);
+  }
+  .screen { height: 100%; overflow-y: auto; padding: 58px 16px 120px; scrollbar-width: none; }
+  .screen::-webkit-scrollbar { display: none; }
+  .status { position: absolute; top: 0; left: 0; right: 0; height: 50px; display: flex; justify-content: space-between;
+    align-items: center; padding: 6px 34px 0; font-size: 15px; font-weight: 600; z-index: 3; background: linear-gradient(var(--bg) 60%, transparent); }
+
+  .top { display: flex; align-items: flex-end; justify-content: space-between; margin: 6px 4px 16px; }
+  .top h3 { font-size: 30px; font-weight: 800; letter-spacing: -.02em; }
+  .fresh { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
+  .iconbtn { width: 34px; height: 34px; border-radius: 50%; background: var(--pill); border: 1px solid var(--ring);
+    display: grid; place-items: center; color: var(--ink); }
+
+  /* bezel */
+  .shell { background: var(--shell); border: 1px solid var(--ring); border-radius: 28px; padding: 5px; margin-bottom: 14px; }
+  .core { background: linear-gradient(180deg, var(--core2), var(--core)); border-radius: 23px; padding: 16px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
+
+  /* category pills */
+  .cats { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 14px; padding: 0 16px; scrollbar-width: none; }
+  .cat { flex: none; padding: 9px 14px; border-radius: 999px; background: var(--pill); border: 1px solid var(--ring);
+    font-size: 14px; font-weight: 600; color: var(--muted); }
+  .cat.on { background: var(--ink); color: #0b0c0f; border-color: transparent; }
+
+  /* the one bold thing: a card face */
+  .face {
+    aspect-ratio: 1.586; border-radius: 16px; padding: 18px 18px 16px; position: relative; overflow: hidden;
+    display: flex; flex-direction: column; justify-content: space-between;
+    box-shadow: 0 18px 40px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.18);
+  }
+  .face.navy  { background: linear-gradient(135deg, #1d2a55 0%, #121a36 55%, #0d1328 100%); }
+  .face.slate { background: linear-gradient(135deg, #2c3036 0%, #1a1d22 100%); }
+  .face.teal  { background: linear-gradient(135deg, #0f3b44 0%, #0a2228 100%); }
+  .face.wine  { background: linear-gradient(135deg, #3d1f2c 0%, #22121a 100%); }
+  .face::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 40%, rgba(255,255,255,.07) 48%, transparent 56%); }
+  .face .bank { font-size: 13px; font-weight: 600; color: rgba(255,255,255,.75); }
+  .face .chip { width: 34px; height: 26px; border-radius: 6px; background: linear-gradient(135deg, #d8c48a, #9c8650); opacity: .85; margin-top: 10px; }
+  .face .rate { font-size: 56px; font-weight: 800; letter-spacing: -.04em; line-height: 1; }
+  .face .rate small { font-size: 18px; font-weight: 600; letter-spacing: 0; margin-left: 6px; color: rgba(255,255,255,.7); }
+  .face .what { font-size: 13.5px; color: rgba(255,255,255,.8); margin-top: 6px; }
+  .cap { margin-top: 14px; }
+  .capbar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .capbar i { display: block; height: 100%; width: 36%; background: var(--accent); border-radius: 3px; }
+  .capline { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); margin-top: 7px; }
+
+  .alt { display: flex; align-items: center; justify-content: space-between; padding: 12px 2px 0; margin-top: 14px;
+    border-top: 1px solid var(--line); font-size: 13.5px; }
+  .alt span { color: var(--muted); }
+  .alt b { font-weight: 600; }
+
+  /* promos by card */
+  .sect { font-size: 17px; font-weight: 700; margin: 22px 4px 10px; }
+  .cardhead { display: flex; align-items: center; gap: 12px; }
+  .thumb { width: 42px; height: 27px; border-radius: 5px; flex: none; box-shadow: inset 0 1px 0 rgba(255,255,255,.15); }
+  .thumb.navy { background: linear-gradient(135deg, #1d2a55, #0d1328); }
+  .thumb.slate { background: linear-gradient(135deg, #2c3036, #1a1d22); }
+  .thumb.teal { background: linear-gradient(135deg, #0f3b44, #0a2228); }
+  .thumb.wine { background: linear-gradient(135deg, #3d1f2c, #22121a); }
+  .cardhead .name { font-size: 15px; font-weight: 700; }
+  .cardhead .sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  .promo { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .promo:first-of-type { margin-top: 12px; }
+  .promo .t { font-size: 14.5px; font-weight: 600; }
+  .promo .t em { font-style: normal; color: var(--accentText); }
+  .promo .d { font-size: 12.5px; color: var(--muted); grid-column: 1; }
+  .promo .reg { color: var(--warn); }
+  .promo .hide { grid-row: 1 / span 2; grid-column: 2; align-self: center; font-size: 13px; color: var(--muted);
+    padding: 6px 10px; border-radius: 999px; border: 1px solid var(--ring); }
+  .src { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 12px; border-top: 1px solid var(--line); align-items: center; }
+  .src span { font-size: 12.5px; color: var(--muted); margin-right: 2px; }
+  .src a { font-size: 12.5px; color: var(--accentText); text-decoration: none; padding: 5px 10px; border-radius: 999px; background: rgba(110,139,255,.1); }
+  .quiet { color: var(--muted); font-size: 13px; padding-top: 10px; }
+
+  .add { display: flex; justify-content: center; align-items: center; gap: 8px; height: 50px; border-radius: 999px;
+    border: 1px dashed rgba(255,255,255,.16); color: var(--ink); font-weight: 600; font-size: 14.5px; margin-top: 6px; }
+
+  /* tab bar */
+  .tabbar { position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; padding: 6px;
+    border-radius: 999px; background: rgba(20,22,27,.78); backdrop-filter: blur(18px); border: 1px solid var(--ring); z-index: 4; }
+  .tab { height: 44px; min-width: 50px; border-radius: 999px; display: flex; align-items: center; justify-content: center; gap: 7px;
+    color: var(--muted); font-size: 14px; font-weight: 600; padding: 0 14px; }
+  .tab.on { background: var(--ink); color: #0b0c0f; }
+  .tab svg { width: 20px; height: 20px; }
+
+  /* variant B: answer table + wallet */
+  .best { display: grid; grid-template-columns: auto 1fr auto; gap: 0; align-items: center; }
+  .best > div { padding: 11px 0; border-top: 1px solid var(--line); align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
+  .best > div:nth-child(-n+3) { border-top: 0; padding-top: 2px; }
+  .best .c { padding-right: 14px !important; font-size: 14px; color: var(--muted); }
+  .best .k { flex-direction: row !important; justify-content: flex-start !important; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; min-width: 0; }
+  .best .k .thumb { width: 32px; height: 20px; border-radius: 4px; }
+  .best .r { font-size: 16px; font-weight: 800; text-align: right; align-items: flex-end; }
+  .best .r small { display: block; font-size: 11.5px; font-weight: 500; color: var(--muted); }
+  .wallet { position: relative; margin-top: 4px; }
+  .wallet .face { margin-bottom: -150px; transform-origin: top; }
+  .wallet .face:last-of-type { margin-bottom: 0; }
+  .wallet .face .rate { font-size: 15px; font-weight: 600; letter-spacing: 0; color: rgba(255,255,255,.7); }
+  .wallet .face .top2 { display: flex; justify-content: space-between; }
+  .expanded { margin-top: 14px; }
+
+  /* loading */
+  .load .line { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 14.5px; }
+  .load .line:first-child { border-top: 0; padding-top: 2px; }
+  .load .line .st { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+  .load .line .st.ok { color: var(--ok); }
+  .load .line .st.bad { color: var(--danger); }
+  .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,.15); border-top-color: var(--accent); display: inline-block; }
+  .retry { color: var(--accentText); font-weight: 600; font-size: 13px; margin-left: 10px; }
+  .banner { display: flex; gap: 10px; align-items: center; font-size: 13.5px; line-height: 1.45; color: var(--ink); }
+  .dim { opacity: .45; }
+
+  .ask { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 6px 0 16px; border-radius: 999px;
+    background: var(--core2); border: 1px solid var(--ring); margin-bottom: 12px; box-shadow: inset 0 1px 0 rgba(255,255,255,.05); }
+  .ask .ph { flex: 1; color: var(--muted); font-size: 15px; }
+  .ask .typed { flex: 1; color: var(--ink); font-size: 15px; font-weight: 600; }
+  .ask .cam { width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--onAccent); display: grid; place-items: center; }
+  .photo { height: 120px; border-radius: 18px; margin-bottom: 12px; position: relative; overflow: hidden;
+    background: linear-gradient(160deg, #2b3a2f, #15201a 60%, #0f1511); border: 1px solid var(--ring); }
+  .photo .sign { position: absolute; left: 22px; top: 30px; padding: 10px 16px; border-radius: 10px; background: #0e5c3a; color: #e9f5ee; font-weight: 800; letter-spacing: .02em; font-size: 18px; }
+  .photo .lbl { position: absolute; right: 12px; bottom: 10px; font-size: 12px; color: rgba(255,255,255,.7); }
+  .heard { font-size: 13.5px; color: var(--muted); margin: 0 4px 10px; line-height: 1.5; }
+  .heard b { color: var(--ink); font-weight: 600; }
+  .heard a { color: var(--accentText); text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="page-head">
+  <h1>Tab บัตร: mockup ให้เลือก</h1>
+  <p>ข้อมูลตัวอย่างจากบัตรของคุณ ไม่มีการอนุมัติแล้ว แอปไปหาโปรเองเดือนละครั้ง โปรที่ผิดกด "ซ่อน" ได้ ลิงก์ที่มาอยู่ใต้แต่ละบัตร เลื่อนในจอเพื่อดูส่วนล่าง</p>
+</div>
+
+<div class="row">
+
+<!-- ============ A ============ -->
+<div class="col">
+  <h2>A · ถามก่อนจ่าย</h2>
+  <p class="why">พิมพ์ชื่อร้าน ถ่ายรูป หรือแตะหมวด แล้วเห็นบัตรที่ควรใช้เป็นใบใหญ่ทันที โปรของทุกบัตรอยู่ด้านล่าง</p>
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●●</span></div>
+    <div class="screen">
+      <div class="top">
+        <h3>บัตร</h3>
+        <div class="fresh">อัปเดต 1 ธ.ค.
+          <div class="iconbtn" title="หาโปรใหม่"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></div>
+        </div>
+      </div>
+
+      <div class="ask"><span class="ph">จ่ายที่ร้านไหน</span><div class="cam"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></div></div>
+
+      <div class="cats">
+        <div class="cat on">เดินทาง</div><div class="cat">ร้านอาหาร</div><div class="cat">น้ำมัน</div><div class="cat">ช้อปออนไลน์</div><div class="cat">อื่นๆ</div>
+      </div>
+
+      <div class="shell"><div class="core">
+        <div class="face navy">
+          <div>
+            <div class="bank">UOB One Credit Card</div>
+            <div class="chip"></div>
+          </div>
+          <div>
+            <div class="rate">10%<small>เงินคืน</small></div>
+            <div class="what">BTS, MRT ถึง 31 ธ.ค.</div>
+          </div>
+        </div>
+        <div class="cap">
+          <div class="capbar"><i></i></div>
+          <div class="capline"><span>ได้คืนแล้ว 180฿</span><span>เหลืออีก 320฿ ในรอบนี้</span></div>
+        </div>
+        <div class="alt"><span>ถ้าเต็มแล้ว ใช้</span><b>UOB Preferred Platinum 0.4%</b></div>
+      </div></div>
+
+      <div class="sect">โปรเดือนนี้</div>
+
+      <div class="shell"><div class="core">
+        <div class="cardhead"><div class="thumb navy"></div><div><div class="name">UOB One Credit Card</div><div class="sub">ปกติคืน 1% · ตัดรอบวันที่ 25</div></div></div>
+        <div class="promo"><div class="t">BTS, MRT คืน <em>10%</em></div><div class="hide">ซ่อน</div><div class="d">ถึง 31 ธ.ค. · รวมกับร้านสะดวกซื้อไม่เกิน 500฿</div></div>
+        <div class="promo"><div class="t">7-Eleven, Grab คืน <em>5%</em></div><div class="hide">ซ่อน</div><div class="d">ถึง 31 ธ.ค.</div></div>
+        <div class="src"><span>ที่มา</span><a href="#">uob.co.th</a><a href="#">moneybuffalo.in.th</a></div>
+      </div></div>
+
+      <div class="shell"><div class="core">
+        <div class="cardhead"><div class="thumb teal"></div><div><div class="name">CardX Up2Me</div><div class="sub">ไม่มีเงินคืนปกติ</div></div></div>
+        <div class="promo"><div class="t">ปั๊มน้ำมัน คืน <em>10%</em></div><div class="hide">ซ่อน</div><div class="d"><span class="reg">ต้องลงทะเบียน</span> · ถึง 31 ม.ค.</div></div>
+        <div class="src"><span>ที่มา</span><a href="#">cardx.co.th</a></div>
+      </div></div>
+
+      <div class="shell"><div class="core">
+        <div class="cardhead"><div class="thumb slate"></div><div><div class="name">KTC Digital Platinum</div><div class="sub">ปกติคืน 0.2%</div></div></div>
+        <div class="quiet">ไม่พบโปรเดือนนี้</div>
+      </div></div>
+
+      <div class="add">＋ เพิ่มบัตร</div>
+    </div>
+    <div class="tabbar">
+      <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
+      <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg></div>
+      <div class="tab on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 10h18"/></svg>บัตร</div>
+      <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ============ A answer ============ -->
+<div class="col">
+  <h2>A · คำตอบหลังถ่ายรูปหรือพิมพ์</h2>
+  <p class="why">ถ่ายรูปหน้าร้านหรือป้ายเมนู แอปบอกว่าเป็นร้านอะไร หมวดไหน แล้วเลือกบัตรให้ ถ้าชื่อร้านตรงกับโปรที่มีอยู่แล้ว ตอบได้ทันทีโดยไม่เสียเงิน</p>
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●●</span></div>
+    <div class="screen">
+      <div class="top"><h3>บัตร</h3><div class="fresh">อัปเดต 1 ธ.ค.</div></div>
+      <div class="ask"><span class="typed">รูปจากกล้อง</span><div class="cam"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></div></div>
+      <div class="photo"><div class="sign">7-ELEVEN</div><div class="lbl">รูปที่ถ่าย</div></div>
+      <p class="heard">น่าจะเป็น <b>7-Eleven</b> (ร้านสะดวกซื้อ) <a href="#">ไม่ใช่?</a></p>
+      <div class="shell"><div class="core">
+        <div class="face navy">
+          <div><div class="bank">UOB One Credit Card</div><div class="chip"></div></div>
+          <div><div class="rate">5%<small>เงินคืน</small></div><div class="what">7-Eleven, Grab ถึง 31 ธ.ค.</div></div>
+        </div>
+        <div class="cap"><div class="capbar"><i></i></div><div class="capline"><span>ได้คืนแล้ว 180฿</span><span>เหลืออีก 320฿ ในรอบนี้</span></div></div>
+        <div class="alt"><span>ถ้าเต็มแล้ว ใช้</span><b>UOB Preferred Platinum 0.4%</b></div>
+      </div></div>
+    </div>
+    <div class="tabbar">
+      <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
+      <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg></div>
+      <div class="tab on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 10h18"/></svg>บัตร</div>
+      <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ B ============ -->
+<div class="col">
+  <h2>B · ตาราง + กระเป๋าบัตร</h2>
+  <p class="why">เห็นทุกหมวดพร้อมกันในตารางเดียว ไม่ต้องเลือกหมวด ด้านล่างเป็นบัตรซ้อนกันเหมือนในกระเป๋า แตะใบไหนก็เปิดดูโปรของใบนั้น</p>
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●●</span></div>
+    <div class="screen">
+      <div class="top">
+        <h3>บัตร</h3>
+        <div class="fresh">อัปเดต 1 ธ.ค.
+          <div class="iconbtn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></div>
+        </div>
+      </div>
+
+      <div class="shell"><div class="core">
+        <div class="best">
+          <div class="c">เดินทาง</div><div class="k"><div class="thumb navy"></div>UOB One</div><div class="r">10%<small>เหลือ 320฿</small></div>
+          <div class="c">ร้านอาหาร</div><div class="k"><div class="thumb navy"></div>UOB One</div><div class="r">5%<small>เหลือ 320฿</small></div>
+          <div class="c">น้ำมัน</div><div class="k"><div class="thumb teal"></div>CardX Up2Me</div><div class="r">10%<small>ลงทะเบียนก่อน</small></div>
+          <div class="c">อื่นๆ</div><div class="k"><div class="thumb navy"></div>UOB One</div><div class="r">1%</div>
+        </div>
+      </div></div>
+
+      <div class="sect">บัตรของฉัน</div>
+      <div class="wallet">
+        <div class="face slate"><div class="top2"><div class="bank">KTC Digital Platinum</div><div class="rate">ไม่มีโปร</div></div><div></div></div>
+        <div class="face teal"><div class="top2"><div class="bank">CardX Up2Me</div><div class="rate">1 โปร</div></div><div></div></div>
+        <div class="face navy">
+          <div class="top2"><div class="bank">UOB One Credit Card</div><div class="rate">2 โปร</div></div>
+          <div><div class="chip"></div></div>
+        </div>
+      </div>
+
+      <div class="shell expanded"><div class="core">
+        <div class="promo" style="margin-top:0;border-top:0;padding-top:0"><div class="t">BTS, MRT คืน <em>10%</em></div><div class="hide">ซ่อน</div><div class="d">ถึง 31 ธ.ค. · รวมกับร้านสะดวกซื้อไม่เกิน 500฿</div></div>
+        <div class="promo"><div class="t">7-Eleven, Grab คืน <em>5%</em></div><div class="hide">ซ่อน</div><div class="d">ถึง 31 ธ.ค.</div></div>
+        <div class="src"><span>ที่มา</span><a href="#">uob.co.th</a><a href="#">moneybuffalo.in.th</a></div>
+      </div></div>
+
+      <div class="add">＋ เพิ่มบัตร</div>
+    </div>
+    <div class="tabbar">
+      <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
+      <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg></div>
+      <div class="tab on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 10h18"/></svg>บัตร</div>
+      <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ Loading ============ -->
+<div class="col">
+  <h2>ตอนกำลังหาโปรเดือนใหม่</h2>
+  <p class="why">ใช้ได้กับทั้ง A และ B ระหว่างที่หาโปรใหม่ ยังเห็นโปรของเดือนก่อนอยู่ บัตรที่หาไม่สำเร็จกดลองใหม่ได้เฉพาะใบนั้น</p>
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●●</span></div>
+    <div class="screen">
+      <div class="top">
+        <h3>บัตร</h3>
+        <div class="fresh"><span class="spin"></span>กำลังหาโปร ธ.ค.</div>
+      </div>
+      <div class="shell"><div class="core load">
+        <div class="line">UOB One Credit Card<span class="st ok">ได้ 2 โปร</span></div>
+        <div class="line">UOB Preferred Platinum<span class="st"><span class="spin"></span></span></div>
+        <div class="line">CardX Up2Me<span class="st bad">หาไม่สำเร็จ</span><span class="retry">ลองใหม่</span></div>
+        <div class="line">KTC Digital Platinum<span class="st"><span class="spin"></span></span></div>
+      </div></div>
+
+      <div class="dim">
+        <div class="cats"><div class="cat on">เดินทาง</div><div class="cat">ร้านอาหาร</div><div class="cat">น้ำมัน</div><div class="cat">อื่นๆ</div></div>
+        <div class="shell"><div class="core">
+          <div class="face navy"><div><div class="bank">UOB One Credit Card</div><div class="chip"></div></div><div><div class="rate">10%<small>เงินคืน</small></div><div class="what">ข้อมูลเดือน พ.ย.</div></div></div>
+        </div></div>
+      </div>
+    </div>
+    <div class="tabbar">
+      <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
+      <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg></div>
+      <div class="tab on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 10h18"/></svg>บัตร</div>
+      <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></div>
+    </div>
+  </div>
+</div>
+
+</div>
+</body>
+</html>
