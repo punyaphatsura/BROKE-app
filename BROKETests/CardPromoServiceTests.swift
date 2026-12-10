@@ -151,4 +151,52 @@ struct CardPromoServiceTests {
         #expect(p.contains("5 means 5%"))
         #expect(p.contains("points per 1 THB"))
     }
+
+    @Test func parse_invalidUnicodeEscape_isStripped() throws {
+        let json = "{\"rules\":[{\"kind\":\"info\",\"spend_category\":\"other\",\"note_th\":\"\\u0บัตรเครดิต\"}]}"
+        let f = try CardPromoService.parse(json, cardId: cardId)
+        #expect(f.rules[0].note == "0บัตรเครดิต" || f.rules[0].note.contains("บัตรเครดิต"))
+    }
+
+    @Test func parse_validUnicodeEscape_kept() throws {
+        let json = "{\"rules\":[{\"kind\":\"info\",\"spend_category\":\"other\",\"note_th\":\"\\u0e01\"}]}"
+        let f = try CardPromoService.parse(json, cardId: cardId)
+        #expect(f.rules[0].note == "ก")
+    }
+
+    @Test func parse_failureMessage_isThai() {
+        do {
+            _ = try CardPromoService.parse("not json", cardId: cardId)
+            Issue.record("expected throw")
+        } catch {
+            #expect((error as NSError).localizedDescription == "อ่านผลโปรไม่สำเร็จ · ลองอีกครั้ง")
+        }
+    }
+
+    @Test func searchPrompt_hasCardName_noJSON() {
+        for base in [true, false] {
+            let p = CardPromoService.searchPrompt(searchName: "KBank Titanium", includeBase: base, month: Date())
+            #expect(p.contains("KBank Titanium"))
+            #expect(!p.lowercased().contains("json"))
+        }
+    }
+
+    @Test func conversionPrompt_hasFindingsAndShape() {
+        let p = CardPromoService.conversionPrompt(searchName: "X", includeBase: true, month: Date(), findings: "FINDINGS-123")
+        #expect(p.contains("FINDINGS-123"))
+        #expect(p.contains("\"rules\""))
+        #expect(p.contains("never \\u escapes"))
+    }
+
+    @Test func requireGrounding_zeroThrowsThai_nonZeroPasses() {
+        do {
+            try CardPromoService.requireGrounding(chunkCount: 0)
+            Issue.record("expected throw")
+        } catch {
+            #expect((error as NSError).localizedDescription == "ค้นหาโปรไม่สำเร็จ · ลองอีกครั้ง")
+            #expect((error as NSError).domain == "CardPromo")
+            #expect((error as NSError).code == 3)
+        }
+        #expect(throws: Never.self) { try CardPromoService.requireGrounding(chunkCount: 3) }
+    }
 }

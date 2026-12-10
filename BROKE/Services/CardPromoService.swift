@@ -6,21 +6,33 @@
 import FirebaseAILogic
 import Foundation
 
-/// One Gemini call with Google Search grounding per card. Results are pending review; nothing is auto-approved.
+/// Two Gemini calls per card: a Google Search grounded lookup, then a JSON conversion. Results are pending review; nothing is auto-approved.
 final class CardPromoService {
     private static let bangkok = TimeZone(identifier: "Asia/Bangkok")!
 
     func fetch(card: CreditCard, includeBase: Bool, month: Date) async throws -> PromoFetch {
         let ai = FirebaseAI.firebaseAI(backend: .googleAI())
-        let model = ai.generativeModel(modelName: "gemini-2.5-flash", tools: [.googleSearch()])
-        let prompt = Self.prompt(searchName: card.searchName, includeBase: includeBase, month: month)
         do {
-            let response = try await model.generateContent(prompt)
-            guard let text = response.text else {
-                throw NSError(domain: "CardPromo", code: 1, userInfo: [NSLocalizedDescriptionKey: "No response text from Gemini"])
+            // Step 1: grounded natural-language search (no format instructions, they suppress search).
+            let searcher = ai.generativeModel(modelName: "gemini-2.5-flash", tools: [.googleSearch()])
+            let searchResponse = try await searcher.generateContent(
+                Self.searchPrompt(searchName: card.searchName, includeBase: includeBase, month: month))
+            let metadata = searchResponse.candidates.first?.groundingMetadata
+            try Self.requireGrounding(chunkCount: metadata?.groundingChunks.count ?? 0)
+            guard let findings = searchResponse.text, !findings.isEmpty else {
+                throw NSError(domain: "CardPromo", code: 1, userInfo: [NSLocalizedDescriptionKey: "ค้นหาโปรไม่สำเร็จ · ลองอีกครั้ง"])
+            }
+
+            // Step 2: convert findings to JSON, no tools.
+            let converter = ai.generativeModel(
+                modelName: "gemini-2.5-flash",
+                generationConfig: GenerationConfig(responseMIMEType: "application/json"))
+            let convResponse = try await converter.generateContent(
+                Self.conversionPrompt(searchName: card.searchName, includeBase: includeBase, month: month, findings: findings))
+            guard let text = convResponse.text else {
+                throw NSError(domain: "CardPromo", code: 1, userInfo: [NSLocalizedDescriptionKey: "อ่านผลโปรไม่สำเร็จ · ลองอีกครั้ง"])
             }
             var fetch = try Self.parse(text, cardId: card.id)
-            let metadata = response.candidates.first?.groundingMetadata
             fetch.sources = (metadata?.groundingChunks ?? []).compactMap { chunk in
                 guard let web = chunk.web, let uri = web.uri else { return nil }
                 return PromoSource(title: web.title ?? uri, uri: uri)
@@ -32,6 +44,42 @@ final class CardPromoService {
         } catch {
             throw NSError(domain: "CardPromo", code: 2, userInfo: [NSLocalizedDescriptionKey: SlipExtractionService.geminiErrorMessage(error)])
         }
+    }
+
+    static func requireGrounding(chunkCount: Int) throws {
+        if chunkCount == 0 {
+            throw NSError(domain: "CardPromo", code: 3, userInfo: [NSLocalizedDescriptionKey: "ค้นหาโปรไม่สำเร็จ · ลองอีกครั้ง"])
+        }
+    }
+
+    private static func thaiMonth(_ month: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "th_TH")
+        f.calendar = Calendar(identifier: .buddhist)
+        f.timeZone = bangkok
+        f.dateFormat = "MMMM yyyy"
+        return f.string(from: month)
+    }
+
+    static func searchPrompt(searchName: String, includeBase: Bool, month: Date) -> String {
+        var q = "โปรโมชันบัตรเครดิต \(searchName) ประจำเดือน \(thaiMonth(month))"
+        if includeBase {
+            q += " และอัตราเงินคืน/คะแนนสะสมปกติของบัตร มูลค่าคะแนนต่อบาท และเงื่อนไขเพดานเงินคืนหรือคะแนนต่อรอบสเตตเมนต์"
+        }
+        q += " พร้อมเงื่อนไข เพดาน ยอดใช้จ่ายขั้นต่ำ การลงทะเบียน และวันที่โปรเริ่มและสิ้นสุด"
+        return q
+    }
+
+    static func conversionPrompt(searchName: String, includeBase: Bool, month: Date, findings: String) -> String {
+        """
+        Convert the following search findings into JSON.
+        Use only facts present in the findings; omit anything not stated. Write Thai characters directly, never \\u escapes.
+
+        \(prompt(searchName: searchName, includeBase: includeBase, month: month))
+
+        Findings:
+        \(findings)
+        """
     }
 
     static func prompt(searchName: String, includeBase: Bool, month: Date) -> String {
@@ -83,8 +131,13 @@ final class CardPromoService {
         var source_url: String?
     }
 
+    /// Removes a backslash-u that is not followed by exactly 4 hex digits (the model sometimes emits one before Thai text).
+    private static func stripBadUnicodeEscapes(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\\u(?![0-9a-fA-F]{4})"#, with: "", options: .regularExpression)
+    }
+
     static func parse(_ text: String, cardId: UUID) throws -> PromoFetch {
-        let clean = text
+        let clean = stripBadUnicodeEscapes(text)
             .replacingOccurrences(of: "```json", with: "")
             .replacingOccurrences(of: "```", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -95,7 +148,7 @@ final class CardPromoService {
         do {
             payload = try JSONDecoder().decode(Payload.self, from: data)
         } catch {
-            throw NSError(domain: "CardPromoParse", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to parse promo JSON"])
+            throw NSError(domain: "CardPromoParse", code: 2, userInfo: [NSLocalizedDescriptionKey: "อ่านผลโปรไม่สำเร็จ · ลองอีกครั้ง"])
         }
 
         let df = DateFormatter()
