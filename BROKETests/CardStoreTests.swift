@@ -219,4 +219,93 @@ struct CardStoreTests {
                           approvedIds: [online.id], applyCardFields: false, now: now)
         #expect(Set(store.rules.map(\.id)) == [dining.id, online.id])
     }
+
+    // MARK: - Settings editing (Task 12)
+
+    @Test func addCard_appendsAndPersists() throws {
+        let (store, defaults, _) = makeStore()
+        let card = CreditCard(name: "New Card", searchName: "New", sheetAliases: ["NC"])
+        try store.addCard(card)
+        #expect(store.cards.last?.id == card.id)
+        #expect(CardStore(defaults: defaults).cards.contains { $0.id == card.id })
+    }
+
+    @Test func addCard_duplicateAliasThrowsAndDoesNotAdd() {
+        let (store, _, _) = makeStore()
+        let count = store.cards.count
+        let card = CreditCard(name: "Other", searchName: "x", sheetAliases: ["ktc"])
+        #expect(throws: CardStoreError.duplicateAlias("ktc")) { try store.addCard(card) }
+        #expect(store.cards.count == count)
+    }
+
+    @Test func updateRule_replacesRuleAndSetsCap() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        var r = rule(a, status: .approved)
+        store.rules = [r]
+        r.note = "edited"
+        store.updateRule(r, capTHB: 300)
+        #expect(store.rules[0].note == "edited")
+        let gid = store.rules[0].capGroupId
+        #expect(gid != nil)
+        #expect(store.capGroups.first { $0.id == gid }?.rewardCapTHB == 300)
+    }
+
+    @Test func updateRule_unsharedGroupEditedInPlace() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let r = rule(a, cap: "g1", status: .approved)
+        store.rules = [r]
+        store.capGroups = [CapGroup(id: "g1", cardId: a, rewardCapTHB: 100)]
+        store.updateRule(r, capTHB: 500)
+        #expect(store.rules[0].capGroupId == "g1")
+        #expect(store.capGroups.map(\.rewardCapTHB) == [500])
+    }
+
+    @Test func updateRule_sharedGroupSplitsForEditedRuleOnly() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let r1 = rule(a, cap: "g1", status: .approved)
+        let r2 = rule(a, .promo, .grocery, cap: "g1", status: .approved)
+        store.rules = [r1, r2]
+        store.capGroups = [CapGroup(id: "g1", cardId: a, rewardCapTHB: 100)]
+        store.updateRule(r1, capTHB: 500)
+        let newId = "\(a.uuidString)-review-\(r1.id.uuidString)"
+        #expect(store.rules[0].capGroupId == newId)
+        #expect(store.rules[1].capGroupId == "g1")
+        #expect(store.capGroups.first { $0.id == "g1" }?.rewardCapTHB == 100)
+        let g = store.capGroups.first { $0.id == newId }
+        #expect(g?.rewardCapTHB == 500 && g?.cardId == a)
+    }
+
+    @Test func updateRule_sharedGroupSameCapKeepsGroup() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let r1 = rule(a, cap: "g1", status: .approved)
+        let r2 = rule(a, .promo, .grocery, cap: "g1", status: .approved)
+        store.rules = [r1, r2]
+        store.capGroups = [CapGroup(id: "g1", cardId: a, rewardCapTHB: 100)]
+        store.updateRule(r1, capTHB: 100)
+        #expect(store.rules[0].capGroupId == "g1")
+        #expect(store.capGroups.count == 1)
+    }
+
+    @Test func updateRule_nilCapClearsGroupId() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let r = rule(a, cap: "g1", status: .approved)
+        store.rules = [r]
+        store.capGroups = [CapGroup(id: "g1", cardId: a, rewardCapTHB: 100)]
+        store.updateRule(r, capTHB: nil)
+        #expect(store.rules[0].capGroupId == nil)
+    }
+
+    @Test func deleteRule_removesOnlyThatRule() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let r1 = rule(a, status: .approved), r2 = rule(a, .promo, .fuel, status: .approved)
+        store.rules = [r1, r2]
+        store.deleteRule(id: r1.id)
+        #expect(store.rules.map(\.id) == [r2.id])
+    }
 }

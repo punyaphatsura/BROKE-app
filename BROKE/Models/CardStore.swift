@@ -82,6 +82,58 @@ final class CardStore: ObservableObject {
         save()
     }
 
+    func addCard(_ card: CreditCard) throws {
+        for alias in card.sheetAliases + [card.name] {
+            if cards.contains(where: { $0.matches(label: alias) }) {
+                throw CardStoreError.duplicateAlias(alias)
+            }
+        }
+        cards.append(card)
+        save()
+    }
+
+    /// Computes the edited rule's cap group. A group other rules of the card share is split for the
+    /// edited rule when the cap changes ("<cardId>-review-<ruleId>"); an unshared group is edited in place.
+    /// `knownGroups` supplies the old cap value, `otherRules` the rules that might share the group.
+    static func resolveCap(for rule: CardRule, capTHB: Double?, otherRules: [CardRule],
+                           knownGroups: [CapGroup]) -> (rule: CardRule, group: CapGroup?) {
+        var edited = rule
+        guard let cap = capTHB else {
+            edited.capGroupId = nil
+            return (edited, nil)
+        }
+        let oldId = rule.capGroupId
+        let oldCap = oldId.flatMap { id in knownGroups.first { $0.id == id }?.rewardCapTHB }
+        let shared = oldId.map { id in
+            otherRules.contains { $0.cardId == rule.cardId && $0.id != rule.id && $0.capGroupId == id }
+        } ?? false
+        let id = (shared && oldCap != cap)
+            ? "\(rule.cardId.uuidString)-review-\(rule.id.uuidString)"
+            : (oldId ?? "review-\(rule.id.uuidString)")
+        edited.capGroupId = id
+        return (edited, CapGroup(id: id, cardId: rule.cardId, rewardCapTHB: cap))
+    }
+
+    /// Replaces the rule with the same id and sets its cap (nil removes it).
+    func updateRule(_ rule: CardRule, capTHB: Double?) {
+        guard let index = rules.firstIndex(where: { $0.id == rule.id }) else { return }
+        let result = Self.resolveCap(for: rule, capTHB: capTHB, otherRules: rules, knownGroups: capGroups)
+        rules[index] = result.rule
+        if let group = result.group {
+            if let g = capGroups.firstIndex(where: { $0.id == group.id }) {
+                capGroups[g] = group
+            } else {
+                capGroups.append(group)
+            }
+        }
+        save()
+    }
+
+    func deleteRule(id: UUID) {
+        rules.removeAll { $0.id == id }
+        save()
+    }
+
     var approvedRules: [CardRule] { rules.filter { $0.status == .approved } }
 
     /// Same card, kind, category, merchants (case-insensitive set) and validTo day as an approved rule.

@@ -106,24 +106,16 @@ final class PromoReviewViewModel: ObservableObject {
     func update(_ rule: CardRule, capTHB: Double?) {
         var edited = rule
         mutateFetch(containing: rule.id) { fetch in
-            if let cap = capTHB {
-                let oldId = edited.capGroupId
-                let oldCap = oldId.flatMap { id in (fetch.capGroups + cardStore.capGroups).first { $0.id == id }?.rewardCapTHB }
-                let shared = oldId.map { id in
-                    fetch.rules.contains { $0.id != edited.id && $0.capGroupId == id }
-                        || cardStore.rules.contains { $0.cardId == fetch.cardId && $0.id != edited.id && $0.capGroupId == id }
-                } ?? false
-                let id = (shared && oldCap != cap)
-                    ? "\(fetch.cardId.uuidString)-review-\(edited.id.uuidString)"
-                    : (oldId ?? "review-\(edited.id.uuidString)")
-                edited.capGroupId = id
-                if let g = fetch.capGroups.firstIndex(where: { $0.id == id }) {
-                    fetch.capGroups[g].rewardCapTHB = cap
+            let result = CardStore.resolveCap(for: rule, capTHB: capTHB,
+                                              otherRules: fetch.rules + cardStore.rules,
+                                              knownGroups: fetch.capGroups + cardStore.capGroups)
+            edited = result.rule
+            if let group = result.group {
+                if let g = fetch.capGroups.firstIndex(where: { $0.id == group.id }) {
+                    fetch.capGroups[g] = group
                 } else {
-                    fetch.capGroups.append(CapGroup(id: id, cardId: fetch.cardId, rewardCapTHB: cap))
+                    fetch.capGroups.append(group)
                 }
-            } else {
-                edited.capGroupId = nil
             }
         }
         update(edited)
