@@ -131,11 +131,33 @@ struct PromoRefresherTests {
         stub.mode = .fail
         await r.runAutomatic(now: now)
         let id = store.cards[0].id
-        let tomorrow = gregorian.date(byAdding: .day, value: 1, to: now)!
         let stamp = store.attemptDays[id]
-        await r.retry(id, now: tomorrow)
+        await r.retry(id, now: now)
         #expect(stub.calls[id] == 2)
         #expect(store.attemptDays[id] == stamp)
+    }
+
+    @Test func autoRun_stampsAttemptBeforeFetch() async {
+        let store = CardStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        let id = store.cards[0].id
+        var stampedDuringFetch: String?
+        let r = PromoRefresher(cardStore: store, autoFetchDisabled: false, fetch: { card, _, _ in
+            if card.id == id { stampedDuringFetch = store.attemptDays[id] }
+            return emptyFetch(card.id)
+        })
+        await r.runAutomatic(now: now)
+        #expect(stampedDuringFetch == CardStore.dayKey(now))
+    }
+
+    @Test func emptyRun_keepsDepletedFlag() async {
+        let (r, store, stub) = make()
+        stub.mode = .depleted
+        await r.runAutomatic(now: now)
+        #expect(r.depleted)
+        #expect(r.cardsDue(now: now).isEmpty)
+        await r.runAutomatic(now: now)
+        #expect(r.depleted)
+        _ = store
     }
 
     @Test func refreshAll_fetchesEveryActiveCard_evenIfFetchedThisMonth() async throws {

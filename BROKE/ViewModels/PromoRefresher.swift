@@ -60,12 +60,15 @@ import Combine
     }
 
     private func run(_ cards: [CreditCard], now: Date, automatic: Bool) async {
+        guard !cards.isEmpty else { return }
         isRunning = true
         depleted = false
         for card in cards { states[card.id] = .loading }
         let day = CardStore.dayKey(now)
         for (index, card) in cards.enumerated() {
             let includeBase = !cardStore.approvedRules.contains { $0.cardId == card.id && $0.kind == .base }
+            // Stamp first so a killed app does not bill the same card again on relaunch.
+            if automatic { cardStore.markAttempted([card.id], day: day) }
             do {
                 let result = try await fetch(card, includeBase, now)
                 cardStore.applyFetch(result, month: CardStore.monthKey(now), now: now)
@@ -80,7 +83,6 @@ import Combine
                     for other in rest { states[other.id] = nil }
                     break
                 }
-                if automatic { cardStore.markAttempted([card.id], day: day) }
             }
         }
         isRunning = false
