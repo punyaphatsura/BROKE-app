@@ -435,4 +435,34 @@ struct CardRewardsTests {
         #expect(recs.map(\.id) == ["dining"])
         #expect(recs.flatMap(\.options).map(\.rule) == [base])
     }
+
+    // MARK: recommendation
+
+    @Test func recommendation_merchantProbe_competesWithCategoryRules() {
+        let a = card(), b = card()
+        let rules = [rule(a, .promo, .dining, cashback: 10, merchants: ["Starbucks"]),
+                     rule(b, .base, .dining, cashback: 3)]
+        let rec = CardRewards.recommendation(id: "q", category: .dining, merchants: ["Starbucks"], cards: [a, b], rules: rules,
+                                             capGroups: [], usage: .init(earned: [:], asOf: nil),
+                                             date: day(2026, 12, 10), calendar: bangkok)
+        #expect(rec?.options.map(\.card.id) == [a.id, b.id])
+        #expect(rec?.options.first?.ratePercent == 10)
+    }
+
+    @Test func recommendation_categoryOnly_ignoresMerchantPromo() {
+        let a = card(), b = card()
+        let rules = [rule(a, .promo, .dining, cashback: 10, merchants: ["Starbucks"]),
+                     rule(b, .base, .dining, cashback: 3)]
+        let rec = CardRewards.recommendation(id: "dining", category: .dining, merchants: [], cards: [a, b], rules: rules,
+                                             capGroups: [], usage: .init(earned: [:], asOf: nil),
+                                             date: day(2026, 12, 10), calendar: bangkok)
+        #expect(rec?.options.map(\.card.id) == [b.id])
+    }
+
+    @Test func recommendation_noPayingCard_isNil() {
+        let a = card()
+        #expect(CardRewards.recommendation(id: "fuel", category: .fuel, merchants: [], cards: [a], rules: [],
+                                           capGroups: [], usage: .init(earned: [:], asOf: nil),
+                                           date: day(2026, 12, 10), calendar: bangkok) == nil)
+    }
 }
