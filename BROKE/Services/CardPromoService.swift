@@ -1,0 +1,169 @@
+//
+//  CardPromoService.swift
+//  BROKE
+//
+
+import FirebaseAILogic
+import Foundation
+
+/// One Gemini call with Google Search grounding per card. Results are pending review; nothing is auto-approved.
+final class CardPromoService {
+    private static let bangkok = TimeZone(identifier: "Asia/Bangkok")!
+
+    func fetch(card: CreditCard, includeBase: Bool, month: Date) async throws -> PromoFetch {
+        let ai = FirebaseAI.firebaseAI(backend: .googleAI())
+        let model = ai.generativeModel(modelName: "gemini-2.5-flash", tools: [.googleSearch()])
+        let prompt = Self.prompt(searchName: card.searchName, includeBase: includeBase, month: month)
+        do {
+            let response = try await model.generateContent(prompt)
+            guard let text = response.text else {
+                throw NSError(domain: "CardPromo", code: 1, userInfo: [NSLocalizedDescriptionKey: "No response text from Gemini"])
+            }
+            var fetch = try Self.parse(text, cardId: card.id)
+            let metadata = response.candidates.first?.groundingMetadata
+            fetch.sources = (metadata?.groundingChunks ?? []).compactMap { chunk in
+                guard let web = chunk.web, let uri = web.uri else { return nil }
+                return PromoSource(title: web.title ?? uri, uri: uri)
+            }
+            fetch.searchSuggestionsHTML = metadata?.searchEntryPoint?.renderedContent
+            return fetch
+        } catch let error as NSError where error.domain == "CardPromo" || error.domain == "CardPromoParse" {
+            throw error
+        } catch {
+            throw NSError(domain: "CardPromo", code: 2, userInfo: [NSLocalizedDescriptionKey: SlipExtractionService.geminiErrorMessage(error)])
+        }
+    }
+
+    static func prompt(searchName: String, includeBase: Bool, month: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "th_TH")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = bangkok
+        f.dateFormat = "MMMM yyyy"
+        var p = """
+        Search the web for credit card promotions in Thailand for the card "\(searchName)".
+        Return the promos valid during \(f.string(from: month)) in Thailand.
+        If a promo is not a per-transaction % or points rate (monthly spend thresholds, fixed-amount rewards, tiers on monthly total, caps in points), return it as kind "info" with a clear note_th.
+        """
+        if includeBase {
+            p += "\nAlso return the card's standing base earn rates as kind \"base\", its point value in THB (point_value_thb), and statement_day if rewards are capped per statement cycle."
+        }
+        p += """
+
+        Return ONLY the JSON, with no markdown and no other text, in exactly this shape:
+        {"statement_day": int|null, "point_value_thb": number|null, "rules": [{"kind":"base|promo|info","spend_category":"dining|grocery|online|fuel|travel|transport|entertainment|departmentStore|overseas|other","merchants":[string],"reward_type":"cashback_percent|points_per_thb|null","reward_value":number|null,"stacks_on_base":bool,"min_spend_per_txn":number|null,"cap_group":string|null,"cap_thb":number|null,"valid_from":"yyyy-MM-dd"|null,"valid_to":"yyyy-MM-dd"|null,"requires_registration":bool,"note_th":string,"source_url":string|null}]}
+        """
+        return p
+    }
+
+    // MARK: - Parsing
+
+    private struct Payload: Decodable {
+        var statement_day: Int?
+        var point_value_thb: Double?
+        var rules: [RawRule]?
+    }
+
+    private struct RawRule: Decodable {
+        var kind: String?
+        var spend_category: String?
+        var merchants: [String]?
+        var reward_type: String?
+        var reward_value: Double?
+        var stacks_on_base: Bool?
+        var min_spend_per_txn: Double?
+        var cap_group: String?
+        var cap_thb: Double?
+        var valid_from: String?
+        var valid_to: String?
+        var requires_registration: Bool?
+        var note_th: String?
+        var source_url: String?
+    }
+
+    static func parse(_ text: String, cardId: UUID) throws -> PromoFetch {
+        let clean = text
+            .replacingOccurrences(of: "```json", with: "")
+            .replacingOccurrences(of: "```", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = clean.data(using: .utf8) else {
+            throw NSError(domain: "CardPromoParse", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid response encoding"])
+        }
+        let payload: Payload
+        do {
+            payload = try JSONDecoder().decode(Payload.self, from: data)
+        } catch {
+            throw NSError(domain: "CardPromoParse", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to parse promo JSON"])
+        }
+
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.calendar = Calendar(identifier: .gregorian)
+        df.timeZone = bangkok
+        df.dateFormat = "yyyy-MM-dd"
+
+        var rules: [CardRule] = []
+        var groups: [String: CapGroup] = [:]
+        var groupOrder: [String] = []
+        var unknown: Set<UUID> = []
+
+        for raw in payload.rules ?? [] {
+            var rule = CardRule(
+                cardId: cardId,
+                kind: RuleKind(rawValue: raw.kind ?? "") ?? .info,
+                spendCategory: .other
+            )
+            if let cat = raw.spend_category, let known = SpendCategory(rawValue: cat) {
+                rule.spendCategory = known
+            } else {
+                unknown.insert(rule.id)
+            }
+            rule.merchants = (raw.merchants ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if let value = raw.reward_value {
+                switch raw.reward_type {
+                case "cashback_percent": rule.reward = .cashbackPercent(value)
+                case "points_per_thb": rule.reward = .pointsPerTHB(value)
+                default: break
+                }
+            }
+            rule.stacksOnBase = raw.stacks_on_base ?? false
+            rule.minSpendPerTxn = raw.min_spend_per_txn
+            rule.validFrom = raw.valid_from.flatMap { df.date(from: $0) }
+            rule.validTo = raw.valid_to.flatMap { df.date(from: $0) }
+            rule.requiresRegistration = raw.requires_registration ?? false
+            rule.note = raw.note_th ?? ""
+            rule.sourceURL = raw.source_url
+
+            if let cap = raw.cap_thb {
+                let name = raw.cap_group.flatMap { $0.isEmpty ? nil : $0 } ?? rule.id.uuidString
+                let gid = "\(cardId.uuidString):\(name)"
+                rule.capGroupId = gid
+                if groups[gid] == nil { groupOrder.append(gid) }
+                groups[gid] = CapGroup(id: gid, cardId: cardId, rewardCapTHB: cap)
+            } else if let name = raw.cap_group, !name.isEmpty {
+                rule.capGroupId = "\(cardId.uuidString):\(name)"
+            }
+            rules.append(rule)
+        }
+
+        return PromoFetch(
+            cardId: cardId,
+            rules: rules,
+            capGroups: groupOrder.compactMap { groups[$0] },
+            statementDay: payload.statement_day,
+            pointValueTHB: payload.point_value_thb,
+            sources: [],
+            searchSuggestionsHTML: nil,
+            unknownCategoryRuleIds: unknown
+        )
+    }
+
+    /// `unknownCategory` comes from `PromoFetch.unknownCategoryRuleIds`; the rule no longer carries the raw string.
+    static func validationIssue(_ rule: CardRule, unknownCategory: Bool = false) -> String? {
+        if rule.kind != .info && rule.reward == nil { return "ต้องแก้ไข: ไม่มีอัตรารางวัล" }
+        if unknownCategory { return "หมวดไม่รู้จัก" }
+        return nil
+    }
+}

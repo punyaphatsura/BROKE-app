@@ -1,0 +1,109 @@
+//
+//  CardPromoServiceTests.swift
+//  BROKETests
+//
+
+import Testing
+import Foundation
+@testable import BROKE
+
+struct CardPromoServiceTests {
+    let cardId = UUID()
+
+    private func bangkokDate(_ y: Int, _ m: Int, _ d: Int) -> Date {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "Asia/Bangkok")!
+        return c.date(from: DateComponents(year: y, month: m, day: d))!
+    }
+
+    @Test func parse_cashbackPromoWithCap() throws {
+        let json = """
+        {"statement_day": null, "point_value_thb": null, "rules": [
+          {"kind":"promo","spend_category":"dining","merchants":["  Grab ", "", "   "],
+           "reward_type":"cashback_percent","reward_value":10,"stacks_on_base":true,
+           "min_spend_per_txn":null,"cap_group":"dining-cap","cap_thb":300,
+           "valid_from":null,"valid_to":null,"requires_registration":true,
+           "note_th":"ทดสอบ","source_url":"https://example.com"}]}
+        """
+        let f = try CardPromoService.parse(json, cardId: cardId)
+        #expect(f.cardId == cardId)
+        #expect(f.rules.count == 1)
+        let r = f.rules[0]
+        #expect(r.status == .pendingReview)
+        #expect(r.cardId == cardId)
+        #expect(r.kind == .promo)
+        #expect(r.spendCategory == .dining)
+        #expect(r.merchants == ["Grab"])
+        #expect(r.reward == .cashbackPercent(10))
+        #expect(r.stacksOnBase)
+        #expect(r.requiresRegistration)
+        #expect(r.sourceURL == "https://example.com")
+        #expect(r.capGroupId == "\(cardId.uuidString):dining-cap")
+        #expect(f.capGroups == [CapGroup(id: "\(cardId.uuidString):dining-cap", cardId: cardId, rewardCapTHB: 300)])
+        #expect(f.sources.isEmpty)
+        #expect(f.searchSuggestionsHTML == nil)
+    }
+
+    @Test func parse_capWithoutGroup_getsOwnGroup() throws {
+        let json = """
+        {"rules":[{"kind":"promo","spend_category":"fuel","merchants":[],"reward_type":"points_per_thb","reward_value":2,"cap_thb":500}]}
+        """
+        let f = try CardPromoService.parse(json, cardId: cardId)
+        let r = f.rules[0]
+        #expect(r.capGroupId == "\(cardId.uuidString):\(r.id.uuidString)")
+        #expect(f.capGroups.first?.id == r.capGroupId)
+        #expect(f.capGroups.first?.rewardCapTHB == 500)
+        #expect(r.reward == .pointsPerTHB(2))
+    }
+
+    @Test func parse_stripsMarkdownFences() throws {
+        let json = "```json\n{\"rules\":[{\"kind\":\"base\",\"spend_category\":\"other\",\"reward_type\":\"cashback_percent\",\"reward_value\":1}]}\n```"
+        let f = try CardPromoService.parse(json, cardId: cardId)
+        #expect(f.rules.count == 1)
+        #expect(f.rules[0].kind == .base)
+    }
+
+    @Test func parse_infoRule_hasNilReward_noIssue() throws {
+        let json = """
+        {"rules":[{"kind":"info","spend_category":"other","reward_type":null,"reward_value":null,"note_th":"ใช้จ่ายครบ 20,000 รับ 500"}]}
+        """
+        let f = try CardPromoService.parse(json, cardId: cardId)
+        #expect(f.rules[0].reward == nil)
+        #expect(CardPromoService.validationIssue(f.rules[0]) == nil)
+    }
+
+    @Test func parse_promoWithoutReward_flagsIssue() throws {
+        let json = """
+        {"rules":[{"kind":"promo","spend_category":"dining","reward_type":null,"reward_value":null}]}
+        """
+        let f = try CardPromoService.parse(json, cardId: cardId)
+        #expect(CardPromoService.validationIssue(f.rules[0]) == "ต้องแก้ไข: ไม่มีอัตรารางวัล")
+    }
+
+    @Test func parse_unknownCategory_mapsToOther_withIssue() throws {
+        let json = """
+        {"rules":[{"kind":"promo","spend_category":"spaceship","reward_type":"cashback_percent","reward_value":5}]}
+        """
+        let f = try CardPromoService.parse(json, cardId: cardId)
+        let r = f.rules[0]
+        #expect(r.spendCategory == .other)
+        #expect(f.unknownCategoryRuleIds == [r.id])
+        #expect(CardPromoService.validationIssue(r, unknownCategory: f.unknownCategoryRuleIds.contains(r.id)) == "หมวดไม่รู้จัก")
+        #expect(CardPromoService.validationIssue(r) == nil)
+    }
+
+    @Test func parse_datesAndStatementDay() throws {
+        let json = """
+        {"statement_day": 25, "point_value_thb": 0.25, "rules":[{"kind":"promo","spend_category":"online","reward_type":"cashback_percent","reward_value":3,"valid_from":"2026-12-01","valid_to":"2026-12-31"}]}
+        """
+        let f = try CardPromoService.parse(json, cardId: cardId)
+        #expect(f.statementDay == 25)
+        #expect(f.pointValueTHB == 0.25)
+        #expect(f.rules[0].validFrom == bangkokDate(2026, 12, 1))
+        #expect(f.rules[0].validTo == bangkokDate(2026, 12, 31))
+    }
+
+    @Test func parse_invalidJSON_throws() {
+        #expect(throws: (any Error).self) { try CardPromoService.parse("not json", cardId: cardId) }
+    }
+}

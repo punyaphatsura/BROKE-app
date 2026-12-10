@@ -132,4 +132,6 @@ struct PromoFetch: Equatable {
     var pointValueTHB: Double?
     var sources: [PromoSource]
     var searchSuggestionsHTML: String?
+    /// Rules whose `spend_category` was unknown and mapped to `.other`; the review screen flags them.
+    var unknownCategoryRuleIds: Set<UUID> = []
 }
