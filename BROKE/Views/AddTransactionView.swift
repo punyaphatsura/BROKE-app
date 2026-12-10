@@ -63,6 +63,7 @@ struct AddTransactionView: View {
     @State private var showMoreDetails: Bool = false
 
     @State private var subTransactionError: String? = nil
+    @State private var unknownCardLabels: [String] = []
     @State private var isAnnual: Bool = false
     @State private var isOneOff: Bool = false
     @State private var reimbursement: Transaction.ReimbursementKind? = nil
@@ -496,6 +497,15 @@ struct AddTransactionView: View {
                         Text(error)
                             .font(.jakarta(12, .medium))
                             .foregroundStyle(theme.danger)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 8)
+                            .liftTransition()
+                    }
+
+                    if !unknownCardLabels.isEmpty {
+                        Text("ไม่รู้จักบัตร: " + unknownCardLabels.joined(separator: ", ") + " · ตั้งชื่อในชีตได้ที่ Settings")
+                            .font(.jakarta(12, .medium))
+                            .foregroundStyle(theme.warnFg)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 8)
                             .liftTransition()
@@ -941,6 +951,7 @@ struct AddTransactionView: View {
         withMotion {
             isParsingSubText = true
             subTextParseError = nil
+            unknownCardLabels = []
         }
         let text = rawSubText.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -964,9 +975,7 @@ struct AddTransactionView: View {
                             return DraftSubTransaction(amount: amtStr, category: item.category, note: item.note, date: item.date,
                                                        cardId: resolved.cardIds[index], spendCategory: item.spendCategory)
                         }
-                        if !resolved.unknownLabels.isEmpty {
-                            subTextParseError = "ไม่รู้จักบัตร: " + resolved.unknownLabels.joined(separator: ", ")
-                        }
+                        unknownCardLabels = resolved.unknownLabels
                     }
                     handleDraftChange()
                     showSubTextInput = false
