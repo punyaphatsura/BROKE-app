@@ -92,7 +92,15 @@ enum Reward: Codable, Equatable {
 
 enum RuleKind: String, Codable { case base, promo, info }
 
-enum RuleStatus: String, Codable { case pendingReview, approved }
+enum RuleStatus: String, Codable {
+    case approved, hidden
+
+    /// Only "hidden" decodes to `.hidden`; anything else (including v1 pending rules) is `.approved`.
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = raw == "hidden" ? .hidden : .approved
+    }
+}
 
 struct CardRule: Identifiable, Codable, Equatable {
     var id: UUID = UUID()
@@ -109,7 +117,14 @@ struct CardRule: Identifiable, Codable, Equatable {
     var requiresRegistration: Bool = false
     var note: String = ""
     var sourceURL: String?
-    var status: RuleStatus = .pendingReview
+    var status: RuleStatus = .approved
+}
+
+/// What the last promo fetch for one card found out about its sources.
+struct CardFetchInfo: Codable, Equatable {
+    var month: String
+    var sources: [PromoSource]
+    var searchSuggestionsHTML: String?
 }
 
 struct CapGroup: Identifiable, Codable, Equatable {

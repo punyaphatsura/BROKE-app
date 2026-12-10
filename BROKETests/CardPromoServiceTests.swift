@@ -30,7 +30,7 @@ struct CardPromoServiceTests {
         #expect(f.cardId == cardId)
         #expect(f.rules.count == 1)
         let r = f.rules[0]
-        #expect(r.status == .pendingReview)
+        #expect(r.status == .approved)
         #expect(r.cardId == cardId)
         #expect(r.kind == .promo)
         #expect(r.spendCategory == .dining)

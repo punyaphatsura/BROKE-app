@@ -14,14 +14,18 @@ final class CardStore: ObservableObject {
     @Published var cards: [CreditCard] = []
     @Published var rules: [CardRule] = []
     @Published var capGroups: [CapGroup] = []
-    /// Month of the last promo refresh, "yyyy-MM".
-    @Published var lastPromoRefreshMonth: String?
+    /// Last promo fetch per card (month "yyyy-MM", sources, search suggestions).
+    @Published private(set) var fetchInfo: [UUID: CardFetchInfo] = [:]
+    /// Day ("yyyy-MM-dd") a promo fetch was last attempted per card.
+    @Published private(set) var attemptDays: [UUID: String] = [:]
 
     private let defaults: UserDefaults
     private let cardsKey = "creditCards"
     private let rulesKey = "cardRules"
     private let capGroupsKey = "cardCapGroups"
-    private let refreshKey = "cardPromoLastRefreshMonth"
+    private let fetchInfoKey = "cardFetchInfo"
+    private let attemptDaysKey = "cardPromoAttemptDays"
+    private let legacyRefreshKey = "cardPromoLastRefreshMonth"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -31,10 +35,19 @@ final class CardStore: ObservableObject {
         } else if defaults.data(forKey: cardsKey) == nil {
             cards = Self.seedCards()
         }
-        rules = Self.load([CardRule].self, defaults, rulesKey) ?? []
+        // v1 pending rules decode as approved; the invalid ones are dropped here.
+        rules = (Self.load([CardRule].self, defaults, rulesKey) ?? []).filter { CardPromoService.validationIssue($0) == nil }
         capGroups = Self.load([CapGroup].self, defaults, capGroupsKey) ?? []
-        lastPromoRefreshMonth = defaults.string(forKey: refreshKey)
-        if defaults.data(forKey: cardsKey) == nil { save() }
+        attemptDays = Self.load([UUID: String].self, defaults, attemptDaysKey) ?? [:]
+        var needsSave = defaults.data(forKey: cardsKey) == nil
+        if let info = Self.load([UUID: CardFetchInfo].self, defaults, fetchInfoKey) {
+            fetchInfo = info
+        } else if let old = defaults.string(forKey: legacyRefreshKey) {
+            for card in cards { fetchInfo[card.id] = CardFetchInfo(month: old, sources: [], searchSuggestionsHTML: nil) }
+            defaults.removeObject(forKey: legacyRefreshKey)
+            needsSave = true
+        }
+        if needsSave { save() }
     }
 
     private static func load<T: Decodable>(_ type: T.Type, _ defaults: UserDefaults, _ key: String) -> T? {
@@ -58,11 +71,8 @@ final class CardStore: ObservableObject {
         if let data = try? encoder.encode(cards) { defaults.set(data, forKey: cardsKey) }
         if let data = try? encoder.encode(rules) { defaults.set(data, forKey: rulesKey) }
         if let data = try? encoder.encode(capGroups) { defaults.set(data, forKey: capGroupsKey) }
-        if let month = lastPromoRefreshMonth {
-            defaults.set(month, forKey: refreshKey)
-        } else {
-            defaults.removeObject(forKey: refreshKey)
-        }
+        if let data = try? encoder.encode(fetchInfo) { defaults.set(data, forKey: fetchInfoKey) }
+        if let data = try? encoder.encode(attemptDays) { defaults.set(data, forKey: attemptDaysKey) }
     }
 
     /// Active cards only, unless `includeInactive` (CSV restore keeps a deactivated card's links).
@@ -95,14 +105,10 @@ final class CardStore: ObservableObject {
 
     var approvedRules: [CardRule] { rules.filter { $0.status == .approved } }
 
-    /// Same card, kind, category, merchants (case-insensitive set) and validTo day as an approved rule.
-    func isDuplicateOfApproved(_ rule: CardRule, calendar: Calendar = .current) -> Bool {
-        !approvedDuplicates(of: rule, calendar: calendar).isEmpty
-    }
-
-    private func approvedDuplicates(of rule: CardRule, calendar: Calendar) -> [CardRule] {
+    /// Same card, kind, category, merchants (case-insensitive set) and validTo day as an approved or hidden rule.
+    private func duplicates(of rule: CardRule, calendar: Calendar) -> [CardRule] {
         let merchants = Set(rule.merchants.map(CreditCard.normalize))
-        return approvedRules.filter { old in
+        return rules.filter { old in
             old.cardId == rule.cardId && old.kind == rule.kind
                 && old.spendCategory == rule.spendCategory
                 && Set(old.merchants.map(CreditCard.normalize)) == merchants
@@ -118,66 +124,86 @@ final class CardStore: ObservableObject {
         }
     }
 
-    /// Merges one card's reviewed fetch. Other cards are untouched.
-    /// Statement day / point value from the fetch apply only when a base rule of it is approved.
-    func applyReview(_ fetch: PromoFetch, approvedIds: Set<UUID>,
-                     now: Date, calendar: Calendar = .current) {
+    /// Merges one card's fetch straight into the store. Other cards are untouched.
+    func applyFetch(_ fetch: PromoFetch, month: String, now: Date, calendar: Calendar = .current) {
         let cardId = fetch.cardId
         let today = calendar.startOfDay(for: now)
-        // Drop expired promo/info rules and earlier pending rules for this card.
+        // Drop the card's expired promo/info rules, whatever their status.
         rules.removeAll { rule in
-            guard rule.cardId == cardId else { return false }
-            if rule.status == .pendingReview { return true }
-            if rule.kind != .base, let to = rule.validTo, calendar.startOfDay(for: to) < today { return true }
-            return false
+            guard rule.cardId == cardId, rule.kind != .base, let to = rule.validTo else { return false }
+            return calendar.startOfDay(for: to) < today
         }
-        // Duplicates are judged against approved rules before this fetch's additions.
+        // Duplicates are judged against stored rules before this fetch's additions.
         var added: [CardRule] = []
-        var pending: [CardRule] = []
         var keptBaseIds = Set<UUID>()
-        var baseApproved = false
         for var rule in fetch.rules where rule.cardId == cardId {
-            // Unknown-category rules can only be fixed and approved in the review screen, never stored pending.
-            if fetch.unknownCategoryRuleIds.contains(rule.id) && !approvedIds.contains(rule.id) { continue }
-            let dups = approvedDuplicates(of: rule, calendar: calendar)
+            if CardPromoService.validationIssue(rule,
+                                                unknownCategory: fetch.unknownCategoryRuleIds.contains(rule.id),
+                                                unknownKind: fetch.unknownKindRuleIds.contains(rule.id)) != nil { continue }
+            let dups = duplicates(of: rule, calendar: calendar)
             if !dups.isEmpty {
-                if rule.kind == .base {
-                    keptBaseIds.formUnion(dups.map(\.id))
-                    if approvedIds.contains(rule.id) { baseApproved = true }
-                }
+                if rule.kind == .base { keptBaseIds.formUnion(dups.map(\.id)) }
                 continue
             }
-            if approvedIds.contains(rule.id) {
-                rule.status = .approved
-                if rule.kind == .base { baseApproved = true }
-                added.append(rule)
-            } else {
-                rule.status = .pendingReview
-                pending.append(rule)
-            }
+            rule.status = .approved
+            added.append(rule)
         }
         if added.contains(where: { $0.kind == .base }) {
             rules.removeAll { $0.cardId == cardId && $0.kind == .base && $0.status == .approved && !keptBaseIds.contains($0.id) }
         }
-        rules.append(contentsOf: added + pending)
-        // Group ids are unique per fetch. Approved rules own their group; pending ones only fill a gap.
-        for group in fetch.capGroups where group.cardId == cardId {
-            if added.contains(where: { $0.capGroupId == group.id }) {
-                if let i = capGroups.firstIndex(where: { $0.id == group.id }) { capGroups[i] = group } else { capGroups.append(group) }
-            } else if pending.contains(where: { $0.capGroupId == group.id }),
-                      !capGroups.contains(where: { $0.id == group.id }) {
-                capGroups.append(group)
-            }
+        rules.append(contentsOf: added)
+        for group in fetch.capGroups where group.cardId == cardId && added.contains(where: { $0.capGroupId == group.id }) {
+            if let i = capGroups.firstIndex(where: { $0.id == group.id }) { capGroups[i] = group } else { capGroups.append(group) }
         }
-        if baseApproved, let i = cards.firstIndex(where: { $0.id == cardId }) {
-            if let day = fetch.statementDay { cards[i].statementDay = day }
-            if let value = fetch.pointValueTHB { cards[i].pointValueTHB = value }
+        if let i = cards.firstIndex(where: { $0.id == cardId }) {
+            if cards[i].statementDay == nil, let day = fetch.statementDay { cards[i].statementDay = day }
+            if cards[i].pointValueTHB == nil, let value = fetch.pointValueTHB { cards[i].pointValueTHB = value }
         }
+        fetchInfo[cardId] = CardFetchInfo(month: month, sources: fetch.sources, searchSuggestionsHTML: fetch.searchSuggestionsHTML)
         save()
     }
 
-    func markRefreshed(month: String) {
-        lastPromoRefreshMonth = month
+    func markAttempted(_ cardIds: [UUID], day: String) {
+        for id in cardIds { attemptDays[id] = day }
         save()
+    }
+
+    /// Hides a promo/info rule from ranking. Base rules cannot be hidden.
+    func hideRule(id: UUID) { setStatus(.hidden, id: id) }
+
+    func unhideRule(id: UUID) { setStatus(.approved, id: id) }
+
+    private func setStatus(_ status: RuleStatus, id: UUID) {
+        guard let i = rules.firstIndex(where: { $0.id == id }), rules[i].kind != .base else { return }
+        rules[i].status = status
+        save()
+    }
+
+    func listedRules(for cardId: UUID, on date: Date, calendar: Calendar = .current) -> [CardRule] {
+        nonBaseRules(for: cardId, status: .approved, on: date, calendar: calendar)
+    }
+
+    func hiddenRules(for cardId: UUID, on date: Date, calendar: Calendar = .current) -> [CardRule] {
+        nonBaseRules(for: cardId, status: .hidden, on: date, calendar: calendar)
+    }
+
+    private func nonBaseRules(for cardId: UUID, status: RuleStatus, on date: Date, calendar: Calendar) -> [CardRule] {
+        rules.filter {
+            $0.cardId == cardId && $0.kind != .base && $0.status == status
+                && CardRewards.isValid($0, on: date, calendar: calendar)
+        }
+    }
+
+    static func monthKey(_ date: Date) -> String { format(date, "yyyy-MM") }
+
+    static func dayKey(_ date: Date) -> String { format(date, "yyyy-MM-dd") }
+
+    private static func format(_ date: Date, _ pattern: String) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = .current
+        f.dateFormat = pattern
+        return f.string(from: date)
     }
 }

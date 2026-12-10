@@ -185,7 +185,7 @@ struct CardRewardsTests {
 
     @Test func applicable_excludesPendingInfoOtherCardAndExhausted() {
         let c = card(), other = card()
-        let pending = rule(c, .promo, .dining, cashback: 9, status: .pendingReview)
+        let pending = rule(c, .promo, .dining, cashback: 9, status: .hidden)
         let info = rule(c, .info, .dining, cashback: 8)
         let otherCard = rule(other, .promo, .dining, cashback: 7)
         let capped = rule(c, .promo, .dining, cashback: 6, group: "g")
@@ -239,7 +239,7 @@ struct CardRewardsTests {
     @Test func usage_ignoresPendingRulesAndOtherPeriods() {
         let c = card(statementDay: 25)
         let promo = rule(c, .promo, .dining, cashback: 5, group: "g")
-        let pending = rule(c, .promo, .fuel, cashback: 5, group: "p", status: .pendingReview)
+        let pending = rule(c, .promo, .fuel, cashback: 5, group: "p", status: .hidden)
         let caps = [CapGroup(id: "g", cardId: c.id, rewardCapTHB: 300),
                     CapGroup(id: "p", cardId: c.id, rewardCapTHB: 300)]
         let spends = [
@@ -427,7 +427,7 @@ struct CardRewardsTests {
         let c = card()
         let base = rule(c, .base, .dining, cashback: 1)
         let info = rule(c, .info, .dining, cashback: 20)
-        let pendingInfo = rule(c, .info, .dining, cashback: 20, status: .pendingReview)
+        let pendingInfo = rule(c, .info, .dining, cashback: 20, status: .hidden)
         let expiredInfo = rule(c, .info, .dining, cashback: 20, validTo: day(2026, 12, 9, 0))
         let rules = [base, info, pendingInfo, expiredInfo]
         #expect(CardRewards.infoRules(rules, date: day(2026, 12, 10), calendar: bangkok) == [info])

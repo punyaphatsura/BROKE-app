@@ -48,13 +48,12 @@ struct CardStoreTests {
         var card = store.cards[0]
         card.statementDay = 25
         try? store.updateCard(card)
-        store.lastPromoRefreshMonth = "2026-12"
         store.save()
         let reloaded = CardStore(defaults: defaults)
         #expect(reloaded.cards == store.cards)
         #expect(reloaded.rules == store.rules)
         #expect(reloaded.capGroups == store.capGroups)
-        #expect(reloaded.lastPromoRefreshMonth == "2026-12")
+        #expect(reloaded.fetchInfo == store.fetchInfo)
     }
 
     @Test func shortName_keepsProduct() {
@@ -63,100 +62,83 @@ struct CardStoreTests {
         #expect(store.card(forLabel: "Kbank Titanium")?.shortName == "KBank Titanium")
     }
 
-    // MARK: applyReview
+    // MARK: applyFetch
 
     private func rule(_ card: UUID, _ kind: RuleKind = .promo, _ cat: SpendCategory = .dining,
                       merchants: [String] = [], validTo: Date? = nil, cap: String? = nil,
-                      status: RuleStatus = .pendingReview) -> CardRule {
+                      status: RuleStatus = .approved) -> CardRule {
         CardRule(cardId: card, kind: kind, spendCategory: cat, merchants: merchants,
                  reward: .cashbackPercent(5), capGroupId: cap, validTo: validTo, status: status)
+    }
+
+    private func fetch(_ card: UUID, _ rules: [CardRule] = [], groups: [CapGroup] = [],
+                       statementDay: Int? = nil, pointValue: Double? = nil) -> PromoFetch {
+        PromoFetch(cardId: card, rules: rules, capGroups: groups, statementDay: statementDay, pointValueTHB: pointValue, sources: [], searchSuggestionsHTML: nil)
     }
 
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private var yesterday: Date { Calendar.current.date(byAdding: .day, value: -1, to: now)! }
     private var tomorrow: Date { Calendar.current.date(byAdding: .day, value: 1, to: now)! }
 
-    @Test func applyReview_onlyTouchesThatCard() {
+    @Test func applyFetch_onlyTouchesThatCard() {
         let (store, _, _) = makeStore()
         let a = store.cards[0].id, b = store.cards[1].id
-        let other = rule(b, validTo: yesterday, status: .approved)
+        let other = rule(b, validTo: yesterday)
         store.rules = [other]
         let r = rule(a)
-        store.applyReview(PromoFetch(cardId: a, rules: [r], capGroups: [], statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil),
-                          approvedIds: [r.id], now: now)
+        store.applyFetch(fetch(a, [r]), month: "2026-12", now: now)
         #expect(store.rules.contains(other))
         #expect(store.rules.filter { $0.cardId == a }.count == 1)
     }
 
-    @Test func applyReview_dropsExpiredPromos_keepsValidOnes() {
+    @Test func applyFetch_dropsExpiredPromos_keepsValidOnes() {
         let (store, _, _) = makeStore()
         let a = store.cards[0].id
-        let expired = rule(a, .promo, .fuel, validTo: yesterday, status: .approved)
-        let expiredInfo = rule(a, .info, .other, validTo: yesterday, status: .approved)
-        let valid = rule(a, .promo, .grocery, validTo: tomorrow, status: .approved)
-        let forever = rule(a, .promo, .travel, validTo: nil, status: .approved)
-        let sameDay = rule(a, .promo, .online, validTo: now, status: .approved)
-        let base = rule(a, .base, .other, validTo: yesterday, status: .approved)
-        store.rules = [expired, expiredInfo, valid, forever, sameDay, base]
-        store.applyReview(PromoFetch(cardId: a, rules: [], capGroups: [], statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil),
-                          approvedIds: [], now: now)
+        let expired = rule(a, .promo, .fuel, validTo: yesterday)
+        let expiredInfo = rule(a, .info, .other, validTo: yesterday)
+        let expiredHidden = rule(a, .promo, .dining, validTo: yesterday, status: .hidden)
+        let valid = rule(a, .promo, .grocery, validTo: tomorrow)
+        let forever = rule(a, .promo, .travel, validTo: nil)
+        let sameDay = rule(a, .promo, .online, validTo: now)
+        let base = rule(a, .base, .other, validTo: yesterday)
+        store.rules = [expired, expiredInfo, expiredHidden, valid, forever, sameDay, base]
+        store.applyFetch(fetch(a), month: "2026-12", now: now)
         #expect(store.rules.map(\.id) == [valid.id, forever.id, sameDay.id, base.id])
     }
 
-    @Test func applyReview_duplicateOfApproved_notAddedTwice() {
+    @Test func applyFetch_duplicateOfApproved_notAddedTwice() {
         let (store, _, _) = makeStore()
         let a = store.cards[0].id
-        let existing = rule(a, .promo, .dining, merchants: ["Grab", "Foodpanda"], validTo: tomorrow, status: .approved)
+        let existing = rule(a, .promo, .dining, merchants: ["Grab", "Foodpanda"], validTo: tomorrow)
         store.rules = [existing]
         let dup = rule(a, .promo, .dining, merchants: ["foodpanda", "GRAB"], validTo: tomorrow)
         let fresh = rule(a, .promo, .dining, merchants: ["Lineman"], validTo: tomorrow)
-        #expect(store.isDuplicateOfApproved(dup))
-        #expect(!store.isDuplicateOfApproved(fresh))
-        store.applyReview(PromoFetch(cardId: a, rules: [dup, fresh], capGroups: [], statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil),
-                          approvedIds: [dup.id, fresh.id], now: now)
+        store.applyFetch(fetch(a, [dup, fresh]), month: "2026-12", now: now)
         #expect(store.rules.count == 2)
         #expect(!store.rules.contains { $0.id == dup.id })
         #expect(store.rules.contains { $0.id == fresh.id && $0.status == .approved })
     }
 
-    @Test func applyReview_newBaseReplacesOldBase_onlyWhenBaseApproved() {
+    @Test func applyFetch_newBaseReplacesOldBase() {
         let (store, _, _) = makeStore()
         let a = store.cards[0].id
-        let oldBase = rule(a, .base, .other, status: .approved)
+        let oldBase = rule(a, .base, .other)
         let newBase = rule(a, .base, .other, merchants: ["x"])
         store.rules = [oldBase]
-        let fetch = PromoFetch(cardId: a, rules: [newBase], capGroups: [], statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil)
-        store.applyReview(fetch, approvedIds: [], now: now)
-        #expect(store.rules.contains { $0.id == oldBase.id })
-        #expect(store.rules.contains { $0.id == newBase.id && $0.status == .pendingReview })
-        store.applyReview(fetch, approvedIds: [newBase.id], now: now)
+        store.applyFetch(fetch(a, [newBase]), month: "2026-12", now: now)
         #expect(!store.rules.contains { $0.id == oldBase.id })
         #expect(store.rules.contains { $0.id == newBase.id && $0.status == .approved })
     }
 
-    @Test func applyReview_unapprovedStayPending_andAreNotRanked() {
-        let (store, _, _) = makeStore()
-        let a = store.cards[0].id
-        let old = rule(a, .promo, .fuel, status: .pendingReview)
-        store.rules = [old]
-        let ok = rule(a, .promo, .dining), no = rule(a, .promo, .grocery)
-        store.applyReview(PromoFetch(cardId: a, rules: [ok, no], capGroups: [], statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil),
-                          approvedIds: [ok.id], now: now)
-        #expect(!store.rules.contains { $0.id == old.id })
-        #expect(store.rules.first { $0.id == no.id }?.status == .pendingReview)
-        #expect(store.approvedRules.map(\.id) == [ok.id])
-    }
-
-    @Test func applyReview_storesCapGroupsOfKeptRules_andCardFieldsWithApprovedBase() {
+    @Test func applyFetch_storesCapGroupsOfAddedRules_andCardFields() {
         let (store, defaults, _) = makeStore()
         let a = store.cards[0].id
         let r = rule(a, .base, .other, cap: "g1"), p = rule(a, .promo, .fuel, cap: "g2")
-        let fetch = PromoFetch(cardId: a, rules: [r, p],
-                               capGroups: [CapGroup(id: "g1", cardId: a, rewardCapTHB: 500),
-                                           CapGroup(id: "g2", cardId: a, rewardCapTHB: 200),
-                                           CapGroup(id: "g3", cardId: a, rewardCapTHB: 9)],
-                               statementDay: 25, pointValueTHB: 0.25, sources: [], searchSuggestionsHTML: nil)
-        store.applyReview(fetch, approvedIds: [r.id], now: now)
+        store.applyFetch(fetch(a, [r, p],
+                               groups: [CapGroup(id: "g1", cardId: a, rewardCapTHB: 500),
+                                        CapGroup(id: "g2", cardId: a, rewardCapTHB: 200),
+                                        CapGroup(id: "g3", cardId: a, rewardCapTHB: 9)],
+                               statementDay: 25, pointValue: 0.25), month: "2026-12", now: now)
         #expect(Set(store.capGroups.map(\.id)) == ["g1", "g2"])
         #expect(store.capGroups.first { $0.id == "g1" }?.rewardCapTHB == 500)
         #expect(store.cards[0].statementDay == 25)
@@ -164,49 +146,138 @@ struct CardStoreTests {
         #expect(CardStore(defaults: defaults).rules.count == 2)
     }
 
-    @Test func applyReview_pendingRuleNeverOverwritesExistingGroup() {
+    @Test func applyFetch_replacesExistingGroupWithSameId() {
         let (store, _, _) = makeStore()
         let a = store.cards[0].id
-        let dec = rule(a, .promo, .online, cap: "dec-online", status: .approved)
-        store.rules = [dec]
         store.capGroups = [CapGroup(id: "dec-online", cardId: a, rewardCapTHB: 300)]
-        // Collision on purpose: even an equal id from a pending rule must not change the stored cap.
         let jan = rule(a, .promo, .grocery, cap: "dec-online")
-        store.applyReview(PromoFetch(cardId: a, rules: [jan], capGroups: [CapGroup(id: "dec-online", cardId: a, rewardCapTHB: 1000)],
-                                     statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil),
-                          approvedIds: [], now: now)
-        #expect(store.capGroups.first { $0.id == "dec-online" }?.rewardCapTHB == 300)
-        #expect(store.rules.first { $0.id == dec.id }?.status == .approved)
+        store.applyFetch(fetch(a, [jan], groups: [CapGroup(id: "dec-online", cardId: a, rewardCapTHB: 1000)]), month: "2026-12", now: now)
+        #expect(store.capGroups.map(\.rewardCapTHB) == [1000])
     }
 
-    @Test func applyReview_cardFields_notAppliedWithoutApprovedBase() {
+    @Test func applyFetch_storesValidRulesApproved_dropsIssues() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let ok = rule(a, .promo, .dining)
+        var noRate = rule(a, .promo, .fuel)
+        noRate.reward = nil
+        let unknownCat = rule(a, .promo, .other)
+        var f = fetch(a, [ok, noRate, unknownCat])
+        f.unknownCategoryRuleIds = [unknownCat.id]
+        store.applyFetch(f, month: "2026-12", now: now)
+        #expect(store.rules.map(\.id) == [ok.id])
+        #expect(store.rules[0].status == .approved)
+    }
+
+    @Test func applyFetch_duplicateOfHidden_staysHidden() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let h = rule(a, .promo, .dining, merchants: ["Grab"], validTo: tomorrow, status: .hidden)
+        store.rules = [h]
+        let dup = rule(a, .promo, .dining, merchants: ["grab"], validTo: tomorrow)
+        store.applyFetch(fetch(a, [dup]), month: "2026-12", now: now)
+        #expect(store.rules.count == 1)
+        #expect(store.rules[0].id == h.id)
+        #expect(store.rules[0].status == .hidden)
+    }
+
+    @Test func applyFetch_cardFields_fillBlanksOnly() {
         let (store, _, _) = makeStore()
         var card = store.cards[0]
-        card.pointValueTHB = 0.1
-        card.statementDay = 5
+        card.statementDay = nil
+        card.pointValueTHB = 0.5
         try? store.updateCard(card)
-        let base = rule(card.id, .base, .other), promo = rule(card.id, .promo, .fuel)
-        let fetch = PromoFetch(cardId: card.id, rules: [base, promo], capGroups: [], statementDay: 25, pointValueTHB: 0.2,
-                               sources: [], searchSuggestionsHTML: nil)
-        store.applyReview(fetch, approvedIds: [promo.id], now: now)
-        #expect(store.cards[0].pointValueTHB == 0.1)
-        #expect(store.cards[0].statementDay == 5)
-        store.applyReview(fetch, approvedIds: [base.id], now: now)
-        #expect(store.cards[0].pointValueTHB == 0.2)
+        store.applyFetch(fetch(card.id, statementDay: 25, pointValue: 1.0), month: "2026-12", now: now)
         #expect(store.cards[0].statementDay == 25)
+        #expect(store.cards[0].pointValueTHB == 0.5)
     }
 
-    // MARK: pending approval (I4)
+    @Test func applyFetch_storesFetchInfo_andPersists() {
+        let (store, defaults, _) = makeStore()
+        let a = store.cards[0].id
+        let sources = [PromoSource(title: "KTC", uri: "https://ktc.co.th/x")]
+        var f = fetch(a)
+        f.sources = sources
+        f.searchSuggestionsHTML = "<div/>"
+        store.applyFetch(f, month: "2026-12", now: now)
+        #expect(CardStore(defaults: defaults).fetchInfo[a] == CardFetchInfo(month: "2026-12", sources: sources, searchSuggestionsHTML: "<div/>"))
+    }
 
-    @Test func applyReview_unknownCategoryRule_notStoredAsPending() {
+    @Test func applyFetch_emptyFetch_stampsMonth_keepsValidRules() {
         let (store, _, _) = makeStore()
         let a = store.cards[0].id
-        let bad = rule(a, .promo, .other), ok = rule(a, .promo, .dining)
-        var fetch = PromoFetch(cardId: a, rules: [bad, ok], capGroups: [], statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil)
-        fetch.unknownCategoryRuleIds = [bad.id]
-        store.applyReview(fetch, approvedIds: [], now: now)
-        #expect(!store.rules.contains { $0.id == bad.id })
-        #expect(store.rules.contains { $0.id == ok.id && $0.status == .pendingReview })
+        let stillValid = rule(a, .promo, .grocery, validTo: tomorrow)
+        store.rules = [stillValid]
+        store.applyFetch(fetch(a), month: "2026-12", now: now)
+        #expect(store.fetchInfo[a]?.month == "2026-12")
+        #expect(store.rules.contains { $0.id == stillValid.id })
+    }
+
+    // MARK: load / migration
+
+    @Test func load_v1PendingRules_validBecomeApproved_invalidDropped() throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        let seeded = CardStore(defaults: defaults)
+        let a = seeded.cards[0].id
+        let promo = rule(a, .promo, .dining)
+        var base = rule(a, .base, .other)
+        base.reward = nil
+        let json = String(data: try JSONEncoder().encode([promo, base]), encoding: .utf8)!
+            .replacingOccurrences(of: "\"approved\"", with: "\"pendingReview\"")
+        #expect(json.contains("pendingReview"))
+        defaults.set(Data(json.utf8), forKey: "cardRules")
+        let reloaded = CardStore(defaults: defaults)
+        #expect(reloaded.rules.map(\.id) == [promo.id])
+        #expect(reloaded.rules[0].status == .approved)
+    }
+
+    @Test func migration_oldRefreshMonth_stampsEveryCard() {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        defaults.set("2026-12", forKey: "cardPromoLastRefreshMonth")
+        let store = CardStore(defaults: defaults)
+        #expect(store.cards.allSatisfy { store.fetchInfo[$0.id]?.month == "2026-12" })
+        #expect(defaults.string(forKey: "cardPromoLastRefreshMonth") == nil)
+    }
+
+    // MARK: hide / list
+
+    @Test func hideRule_hidesPromo_ignoresBase() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let promo = rule(a, .promo, .fuel), base = rule(a, .base, .other)
+        store.rules = [promo, base]
+        store.hideRule(id: promo.id)
+        store.hideRule(id: base.id)
+        #expect(store.rules.first { $0.id == promo.id }?.status == .hidden)
+        #expect(store.rules.first { $0.id == base.id }?.status == .approved)
+        store.unhideRule(id: promo.id)
+        #expect(store.rules.first { $0.id == promo.id }?.status == .approved)
+    }
+
+    @Test func listedAndHiddenRules_excludeBaseAndExpired() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let ruleA = rule(a, .promo, .fuel, validTo: tomorrow)
+        let ruleB = rule(a, .promo, .dining, validTo: tomorrow, status: .hidden)
+        let ruleC = rule(a, .promo, .grocery, validTo: yesterday)
+        let ruleD = rule(a, .base, .other)
+        store.rules = [ruleA, ruleB, ruleC, ruleD]
+        #expect(store.listedRules(for: a, on: now).map(\.id) == [ruleA.id])
+        #expect(store.hiddenRules(for: a, on: now).map(\.id) == [ruleB.id])
+    }
+
+    @Test func markAttempted_persists() {
+        let (store, defaults, _) = makeStore()
+        let a = store.cards[0].id
+        store.markAttempted([a], day: "2026-12-10")
+        #expect(CardStore(defaults: defaults).attemptDays[a] == "2026-12-10")
+    }
+
+    @Test func monthAndDayKeys() {
+        let d = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 12))!
+        #expect(CardStore.monthKey(d) == "2026-12")
+        #expect(CardStore.dayKey(d) == "2026-12-10")
     }
 
     // MARK: label lookup (Minor 4)
@@ -220,58 +291,37 @@ struct CardStoreTests {
         #expect(store.card(forLabel: c.name, includeInactive: true)?.id == c.id)
     }
 
-    @Test func markRefreshed_setsAndPersists() {
-        let (store, defaults, _) = makeStore()
-        store.markRefreshed(month: "2026-12")
-        #expect(CardStore(defaults: defaults).lastPromoRefreshMonth == "2026-12")
-    }
-
-    @Test func applyReview_duplicateBasePlusNewBase_keepsDuplicate() {
+    @Test func applyFetch_duplicateBasePlusNewBase_keepsDuplicate() {
         let (store, _, _) = makeStore()
         let a = store.cards[0].id
-        let dining = rule(a, .base, .dining, status: .approved)
-        let other = rule(a, .base, .other, status: .approved)
+        let dining = rule(a, .base, .dining)
+        let other = rule(a, .base, .other)
         store.rules = [dining, other]
         let dupBase = rule(a, .base, .dining), online = rule(a, .base, .online)
-        store.applyReview(PromoFetch(cardId: a, rules: [dupBase, online], capGroups: [], statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil),
-                          approvedIds: [dupBase.id, online.id], now: now)
+        store.applyFetch(fetch(a, [dupBase, online]), month: "2026-12", now: now)
         #expect(Set(store.rules.map(\.id)) == [dining.id, online.id])
     }
 
-    @Test func applyReview_ignoresOtherCardRulesAndCapGroups() {
+    @Test func applyFetch_ignoresOtherCardRulesAndCapGroups() {
         let (store, _, _) = makeStore()
         let a = store.cards[0].id, b = store.cards[1].id
         let mine = rule(a, cap: "g1"), foreign = rule(b, .promo, .fuel, cap: "g2")
-        store.applyReview(PromoFetch(cardId: a, rules: [mine, foreign],
-                                     capGroups: [CapGroup(id: "g1", cardId: a, rewardCapTHB: 1), CapGroup(id: "g2", cardId: b, rewardCapTHB: 2)],
-                                     statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil),
-                          approvedIds: [mine.id, foreign.id], now: now)
+        store.applyFetch(fetch(a, [mine, foreign],
+                               groups: [CapGroup(id: "g1", cardId: a, rewardCapTHB: 1), CapGroup(id: "g2", cardId: b, rewardCapTHB: 2)]),
+                         month: "2026-12", now: now)
         #expect(store.rules.map(\.id) == [mine.id])
         #expect(store.capGroups.map(\.id) == ["g1"])
     }
 
-    @Test func applyReview_nilCardFields_doNotOverwrite() {
+    @Test func applyFetch_nilCardFields_doNotOverwrite() {
         let (store, _, _) = makeStore()
         var card = store.cards[0]
         card.statementDay = 10
         card.pointValueTHB = 0.5
         try? store.updateCard(card)
-        store.applyReview(PromoFetch(cardId: card.id, rules: [], capGroups: [], statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil),
-                          approvedIds: [], now: now)
+        store.applyFetch(fetch(card.id), month: "2026-12", now: now)
         #expect(store.cards[0].statementDay == 10)
         #expect(store.cards[0].pointValueTHB == 0.5)
-    }
-
-    @Test func applyReview_duplicateBaseNotApproved_stillKeptWhenNewBaseApproved() {
-        let (store, _, _) = makeStore()
-        let a = store.cards[0].id
-        let dining = rule(a, .base, .dining, status: .approved)
-        let other = rule(a, .base, .other, status: .approved)
-        store.rules = [dining, other]
-        let dupBase = rule(a, .base, .dining), online = rule(a, .base, .online)
-        store.applyReview(PromoFetch(cardId: a, rules: [dupBase, online], capGroups: [], statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil),
-                          approvedIds: [online.id], now: now)
-        #expect(Set(store.rules.map(\.id)) == [dining.id, online.id])
     }
 
     // MARK: - Settings editing (Task 12)
