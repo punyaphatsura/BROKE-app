@@ -36,7 +36,6 @@ struct AddTransactionView: View {
     @State private var subTextParseError: String? = nil
 
     @State private var isShowSlip: Bool = false
-    @State private var showZoom: Bool = false // <- swap to zoom view AFTER the matched-geometry animation
     @State private var draftSubTransactions: [DraftSubTransaction] = [DraftSubTransaction()]
 
     // Draft struct to handle text input
@@ -72,8 +71,6 @@ struct AddTransactionView: View {
     private enum CalculatorTarget: Hashable { case total, item(UUID) }
     @State private var calculatorTarget: CalculatorTarget? = nil
     @FocusState private var focusedField: Field?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var smoothImage
     @Namespace private var ns
     @Namespace private var chips
 
@@ -205,12 +202,8 @@ struct AddTransactionView: View {
             .smoothSheet(isPresented: $showSubTextInput, source: "paste", in: ns) {
                 pasteSheet
             }
-
-            // Overlay in the SAME hierarchy (smooth matchedGeometryEffect)
-            if isShowSlip {
-                fullScreenSlipOverlay
-                    .transition(.opacity)
-                    .zIndex(999)
+            .smoothFullScreenCover(isPresented: $isShowSlip, source: "slip", in: ns) {
+                if let loadedImage { SlipViewer(image: loadedImage) }
             }
         }
     }
@@ -678,17 +671,13 @@ struct AddTransactionView: View {
         BezelShell {
             HStack(spacing: 12) {
                 if let loadedImage {
-                    ZStack {
-                        if !isShowSlip {
-                            Image(uiImage: loadedImage)
-                                .resizable()
-                                .scaledToFill()
-                                .matchedGeometryEffect(id: "slipImage", in: smoothImage)
-                        }
-                    }
-                    .frame(width: 44, height: 60)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.ring, lineWidth: 1))
+                    Image(uiImage: loadedImage)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 44, height: 60)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.ring, lineWidth: 1))
+                        .matchedTransitionSource(id: "slip", in: ns)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(selectedBank == .unknown ? "Slip" : "\(selectedBank.rawValue) slip")
                             .font(.jakarta(14, .semibold))
@@ -798,76 +787,9 @@ struct AddTransactionView: View {
         )
     }
 
-    // MARK: - Fullscreen Overlay (same hierarchy)
-
-    private var fullScreenSlipOverlay: some View {
-        Group {
-            if let loadedImage = loadedImage {
-                ZStack {
-                    Color.black.opacity(0.9)
-                        .ignoresSafeArea()
-                        .onTapGesture { closeSlip() }
-
-                    // Phase 1 (smooth): matchedGeometryEffect with a pure SwiftUI Image
-                    // Phase 2 (functional): swap to ZoomableScrollView after animation settles
-                    if showZoom {
-                        ZoomableScrollView {
-                            Image(uiImage: loadedImage)
-                                .resizable()
-                                .scaledToFit()
-                        }
-                        .padding()
-                    } else {
-                        Image(uiImage: loadedImage)
-                            .resizable()
-                            .scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            .matchedGeometryEffect(id: "slipImage", in: smoothImage)
-                            .padding()
-                    }
-
-                    VStack {
-                        HStack {
-                            Spacer()
-                            Button(action: { closeSlip() }) {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 44, height: 44)
-                                    .background(Circle().fill(.ultraThinMaterial))
-                                    .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 1))
-                            }
-                            .buttonStyle(PressableStyle())
-                            .accessibilityLabel("Close slip")
-                            .padding(16)
-                        }
-                        Spacer()
-                        Text("Pinch to zoom")
-                            .font(.jakarta(13))
-                            .foregroundStyle(.white.opacity(0.8))
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 10)
-                            .background(Capsule().fill(.white.opacity(0.1)))
-                            .padding(.bottom, 32)
-                    }
-                }
-            }
-        }
-    }
-
     private func openSlip() {
         focusedField = nil
-        // Reduce Motion: show the zoomable view straight away so nothing flies out of the thumbnail; it just fades in.
-        showZoom = reduceMotion
-        withMotion { isShowSlip = true }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-            if isShowSlip { showZoom = true }
-        }
-    }
-
-    private func closeSlip() {
-        if !reduceMotion { showZoom = false }
-        withMotion { isShowSlip = false }
+        isShowSlip = true
     }
 
     // MARK: - Logic
@@ -1204,6 +1126,53 @@ struct AddTransactionView: View {
 
             func viewForZooming(in scrollView: UIScrollView) -> UIView? {
                 return scrollView.subviews.first
+            }
+        }
+    }
+}
+
+/// Full-screen slip photo. Zooms out of the thumbnail (see smoothFullScreenCover); pinch to zoom, swipe down or tap
+/// outside the photo to close.
+private struct SlipViewer: View {
+    @Environment(\.dismiss) private var dismiss
+    let image: UIImage
+
+    var body: some View {
+        ZStack {
+            Color.black
+                .ignoresSafeArea()
+                .onTapGesture { dismiss() }
+
+            AddTransactionView.ZoomableScrollView {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+            }
+            .padding()
+
+            VStack {
+                HStack {
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(.ultraThinMaterial))
+                            .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 1))
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityLabel("Close slip")
+                    .padding(16)
+                }
+                Spacer()
+                Text("Pinch to zoom")
+                    .font(.jakarta(13))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .background(Capsule().fill(.white.opacity(0.1)))
+                    .padding(.bottom, 32)
             }
         }
     }
