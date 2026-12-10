@@ -218,14 +218,46 @@ struct CardStoreTests {
         #expect(store.rules[0].status == .pendingReview)
     }
 
-    @Test func approveRule_base_replacesOtherApprovedBases() throws {
+    @Test func approveRule_base_keepsApprovedBasesOfOtherCategories() throws {
         let (store, _, _) = makeStore()
         let a = store.cards[0].id
-        let old = rule(a, .base, .dining, status: .approved)
-        let new = rule(a, .base, .online)
+        let other = rule(a, .base, .other, status: .approved)
+        let dining = rule(a, .base, .dining)
+        store.rules = [other, dining]
+        try store.approveRule(id: dining.id)
+        #expect(Set(store.rules.map(\.id)) == [other.id, dining.id])
+        #expect(store.rules.allSatisfy { $0.status == .approved })
+    }
+
+    @Test func approveRule_twoPendingBases_bothSurvive() throws {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let dining = rule(a, .base, .dining), other = rule(a, .base, .other)
+        store.rules = [dining, other]
+        try store.approveRule(id: dining.id)
+        try store.approveRule(id: other.id)
+        #expect(Set(store.approvedRules.map(\.id)) == [dining.id, other.id])
+    }
+
+    @Test func approveRule_base_replacesSameCategoryBase() throws {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        var old = rule(a, .base, .dining, status: .approved); old.reward = .cashbackPercent(1)
+        var new = rule(a, .base, .dining); new.reward = .cashbackPercent(2)
         store.rules = [old, new]
         try store.approveRule(id: new.id)
         #expect(store.rules.map(\.id) == [new.id])
+    }
+
+    @Test func applyReview_unknownCategoryRule_notStoredAsPending() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let bad = rule(a, .promo, .other), ok = rule(a, .promo, .dining)
+        var fetch = PromoFetch(cardId: a, rules: [bad, ok], capGroups: [], statementDay: nil, pointValueTHB: nil, sources: [], searchSuggestionsHTML: nil)
+        fetch.unknownCategoryRuleIds = [bad.id]
+        store.applyReview(fetch, approvedIds: [], now: now)
+        #expect(!store.rules.contains { $0.id == bad.id })
+        #expect(store.rules.contains { $0.id == ok.id && $0.status == .pendingReview })
     }
 
     // MARK: label lookup (Minor 4)

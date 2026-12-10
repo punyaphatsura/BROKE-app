@@ -133,17 +133,22 @@ final class CardStore: ObservableObject {
     }
 
     /// Approves a stored pending rule. Throws while it still has a validation issue. A duplicate of an
-    /// approved rule is dropped instead; an approved base replaces the card's other approved bases.
+    /// approved rule is dropped instead; an approved base replaces only approved bases of the same category and merchants.
     func approveRule(id: UUID) throws {
         guard let index = rules.firstIndex(where: { $0.id == id }) else { return }
         var rule = rules[index]
         if let issue = CardPromoService.validationIssue(rule) { throw CardStoreError.ruleNotApprovable(issue) }
-        if isDuplicateOfApproved(rule) {
+        if rule.kind != .base && isDuplicateOfApproved(rule) {
             rules.remove(at: index)
         } else {
             rule.status = .approved
             if rule.kind == .base {
-                rules.removeAll { $0.cardId == rule.cardId && $0.kind == .base && $0.status == .approved && $0.id != id }
+                let merchants = Set(rule.merchants.map(CreditCard.normalize))
+                rules.removeAll {
+                    $0.cardId == rule.cardId && $0.kind == .base && $0.status == .approved && $0.id != id
+                        && $0.spendCategory == rule.spendCategory
+                        && Set($0.merchants.map(CreditCard.normalize)) == merchants
+                }
             }
             if let i = rules.firstIndex(where: { $0.id == id }) { rules[i] = rule }
         }
@@ -199,6 +204,8 @@ final class CardStore: ObservableObject {
         var keptBaseIds = Set<UUID>()
         var baseApproved = false
         for var rule in fetch.rules where rule.cardId == cardId {
+            // Unknown-category rules can only be fixed and approved in the review screen, never stored pending.
+            if fetch.unknownCategoryRuleIds.contains(rule.id) && !approvedIds.contains(rule.id) { continue }
             let dups = approvedDuplicates(of: rule, calendar: calendar)
             if !dups.isEmpty {
                 if rule.kind == .base {
