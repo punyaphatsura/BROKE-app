@@ -44,6 +44,7 @@ private struct PromoReviewContent: View {
                     Button("เสร็จ") { vm.finish(); dismiss() }
                 }
             }
+            .interactiveDismissDisabled(!vm.states.isEmpty)
         }
         .task { if vm.states.isEmpty { vm.start() } }
         .sheet(item: $editing) { target in
@@ -116,7 +117,7 @@ private struct PromoReviewContent: View {
                     Text(issue).font(.jakarta(12)).foregroundStyle(theme.danger)
                 }
                 if let s = rule.sourceURL, let url = URL(string: s) {
-                    Link("แหล่งที่มา", destination: url).font(.jakarta(11))
+                    Link("ลิงก์ที่ AI อ้าง", destination: url).font(.jakarta(11))
                 }
             }
             Spacer(minLength: 4)

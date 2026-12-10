@@ -180,6 +180,7 @@ final class PromoReviewViewModel: ObservableObject {
     static func describe(_ rule: CardRule, card: CreditCard, capGroups: [CapGroup] = []) -> String {
         if rule.kind == .info { return rule.note }
         var parts: [String] = []
+        if rule.kind == .base { parts.append("ปกติ") } else if rule.kind == .promo { parts.append("โปร") }
         parts.append(rule.merchants.isEmpty ? rule.spendCategory.thaiName : rule.merchants.joined(separator: ", "))
         var reward: String?
         switch rule.reward {
@@ -194,10 +195,21 @@ final class PromoReviewViewModel: ObservableObject {
         }
         if let min = rule.minSpendPerTxn { parts.append("ขั้นต่ำ \(num(min))฿") }
         if rule.requiresRegistration { parts.append("ต้องลงทะเบียน") }
+        if let to = rule.validTo { parts.append("ถึง \(dayMonth(to))") }
         return parts.joined(separator: " · ")
     }
 
     static func num(_ v: Double) -> String {
-        v == v.rounded() ? String(Int(v)) : String(v)
+        let r = (v * 100).rounded() / 100
+        return r == r.rounded() ? String(Int(r)) : String(r)
+    }
+
+    private static func dayMonth(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = TimeZone(identifier: "Asia/Bangkok")
+        f.dateFormat = "d/M"
+        return f.string(from: date)
     }
 }

@@ -62,6 +62,7 @@ struct CreditCardSettingsView: View {
 
     private func cardSection(_ card: CreditCard) -> some View {
         let rules = cardStore.approvedRules.filter { $0.cardId == card.id }
+        let pending = cardStore.rules.filter { $0.cardId == card.id && $0.status == .pendingReview }
         return BezelShell {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -82,6 +83,10 @@ struct CreditCardSettingsView: View {
                     Text("ยังไม่มีโปรที่อนุมัติ").font(.jakarta(12)).foregroundStyle(theme.muted)
                 }
                 ForEach(rules) { rule in ruleRow(rule, card: card) }
+                if !pending.isEmpty {
+                    Eyebrow("รอตรวจ", tone: .warn)
+                    ForEach(pending) { rule in ruleRow(rule, card: card, pending: true) }
+                }
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -90,11 +95,22 @@ struct CreditCardSettingsView: View {
         }
     }
 
-    private func ruleRow(_ rule: CardRule, card: CreditCard) -> some View {
-        HStack(spacing: 8) {
-            Text(PromoReviewViewModel.describe(rule, card: card, capGroups: cardStore.capGroups))
-                .font(.jakarta(13)).foregroundStyle(theme.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    private func ruleRow(_ rule: CardRule, card: CreditCard, pending: Bool = false) -> some View {
+        let issue = pending ? CardPromoService.validationIssue(rule) : nil
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(PromoReviewViewModel.describe(rule, card: card, capGroups: cardStore.capGroups))
+                    .font(.jakarta(13)).foregroundStyle(theme.ink)
+                if let issue { Text(issue).font(.jakarta(12)).foregroundStyle(theme.danger) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if pending {
+                Button { approve(rule) } label: {
+                    Image(systemName: "checkmark.circle").frame(width: 32, height: 32)
+                }
+                .disabled(issue != nil)
+                .accessibilityLabel("อนุมัติ")
+            }
             Button { editingRule = RuleEditTarget(rule: rule, cap: capValue(rule)) } label: {
                 Image(systemName: "pencil").frame(width: 32, height: 32)
             }
@@ -107,6 +123,16 @@ struct CreditCardSettingsView: View {
         .buttonStyle(.borderless)
         .padding(.top, 8)
         .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
+    }
+
+    private func approve(_ rule: CardRule) {
+        do {
+            try cardStore.approveRule(id: rule.id)
+        } catch CardStoreError.ruleNotApprovable(let issue) {
+            activeError = issue
+        } catch {
+            activeError = error.localizedDescription
+        }
     }
 
     private func capValue(_ rule: CardRule) -> Double? {

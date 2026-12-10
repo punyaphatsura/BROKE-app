@@ -131,6 +131,24 @@ struct PromoReviewViewModelTests {
         #expect(store.cards[0].pointValueTHB == 0.2)
     }
 
+    @Test func describe_appendsValidTo() {
+        let card = makeStore().cards[0]
+        var r = rule(card)
+        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Asia/Bangkok")!
+        r.validTo = c.date(from: DateComponents(year: 2026, month: 12, day: 31))
+        #expect(PromoReviewViewModel.describe(r, card: card) == "โปร · อาหาร · เงินคืน 5% · ถึง 31/12")
+    }
+
+    @Test func num_roundsToTwoDecimals_trimsZeros() {
+        #expect(PromoReviewViewModel.num(0.07) == "0.07")
+        #expect(PromoReviewViewModel.num(1) == "1")
+        #expect(PromoReviewViewModel.num(0.1 + 0.2) == "0.3")
+        #expect(PromoReviewViewModel.num(0.0666666) == "0.07")
+        #expect(PromoReviewViewModel.num(1.5) == "1.5")
+        let card = makeStore().cards[0]
+        #expect(PromoReviewViewModel.describe(rule(card, reward: .pointsPerTHB(0.0700000001)), card: card) == "โปร · อาหาร · x0.07 แต้ม/บาท")
+    }
+
     @Test func describe_formatsThaiLine() {
         let card = makeStore().cards[0]
         var r = rule(card)
@@ -140,9 +158,11 @@ struct PromoReviewViewModelTests {
         r.capGroupId = "g"
         let caps = [CapGroup(id: "g", cardId: card.id, rewardCapTHB: 300)]
         #expect(PromoReviewViewModel.describe(r, card: card, capGroups: caps)
-                == "อาหาร · เงินคืน 5% เพิ่มจากปกติ · สูงสุด 300฿/รอบ · ขั้นต่ำ 500฿ · ต้องลงทะเบียน")
+                == "โปร · อาหาร · เงินคืน 5% เพิ่มจากปกติ · สูงสุด 300฿/รอบ · ขั้นต่ำ 500฿ · ต้องลงทะเบียน")
         var p = rule(card, reward: .pointsPerTHB(2)); p.spendCategory = .online; p.merchants = ["Shopee", "Lazada"]
-        #expect(PromoReviewViewModel.describe(p, card: card) == "Shopee, Lazada · x2 แต้ม/บาท")
+        #expect(PromoReviewViewModel.describe(p, card: card) == "โปร · Shopee, Lazada · x2 แต้ม/บาท")
+        let base = rule(card, kind: .base)
+        #expect(PromoReviewViewModel.describe(base, card: card) == "ปกติ · อาหาร · เงินคืน 5%")
         let i = rule(card, kind: .info, reward: nil)
         var info = i; info.note = "ใช้ครบ 3,000 รับ 300"
         #expect(PromoReviewViewModel.describe(info, card: card) == "ใช้ครบ 3,000 รับ 300")
