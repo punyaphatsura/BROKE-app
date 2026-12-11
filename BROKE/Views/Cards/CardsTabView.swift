@@ -6,20 +6,19 @@
 import PhotosUI
 import SwiftUI
 
-/// The Cards tab: ask which card to pay with (by shop or category), then every card's promos.
+/// The Cards tab: ask which card to pay with (by shop, typed or photographed), then browse each card's promos.
 struct CardsTabView: View {
     @EnvironmentObject var cardStore: CardStore
     @EnvironmentObject var transactionStore: TransactionStore
     @EnvironmentObject var theme: ThemeManager
     @EnvironmentObject var geminiCredit: GeminiCreditStore
     @EnvironmentObject var refresher: PromoRefresher
-    @AppStorage("cardsTabCategory") private var category: SpendCategory = .dining
     @State private var shop = ShopQueryService()
     @State private var query = ""
     @State private var match: ShopMatch?
     @State private var isAsking = false
     @State private var askError: String?
-    /// Bumped when a pill or an empty field takes over, so a late shop answer is dropped.
+    /// Bumped when the field is cleared, so a late shop answer is dropped.
     @State private var askGeneration = 0
     @State private var isConfirmingRefresh = false
     @State private var isShowingCamera = false
@@ -35,7 +34,6 @@ struct CardsTabView: View {
             VStack(alignment: .leading, spacing: 12) {
                 header
                 askBar
-                pills
                 if let match {
                     ShopResultLine(match: match) { isCorrecting = true }
                 }
@@ -124,7 +122,7 @@ struct CardsTabView: View {
     private var askBar: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                // Clearing by typing returns to the pill's answer; askPhoto's own clear does not.
+                // Clearing by typing drops the shop answer; askPhoto's own clear does not.
                 TextField("จ่ายที่ร้านไหน", text: Binding(get: { query }, set: { text in
                     query = text
                     if text.isEmpty { resetShop() }
@@ -182,7 +180,7 @@ struct CardsTabView: View {
         return askGeneration
     }
 
-    /// One ask at a time; the result is kept only if no pill or field clear came in between.
+    /// One ask at a time; the result is kept only if no field clear came in between.
     private func ask(generation: Int, _ work: @escaping () async throws -> ShopMatch?) {
         Task {
             do {
@@ -198,7 +196,7 @@ struct CardsTabView: View {
         }
     }
 
-    /// Drops the shop result and any ask in flight, back to the pill's answer.
+    /// Drops the shop result and any ask in flight.
     private func resetShop() {
         askGeneration += 1
         isAsking = false
@@ -206,40 +204,10 @@ struct CardsTabView: View {
         askError = nil
     }
 
-    // MARK: - Pills
-
-    private var pills: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(CardAnswer.pillOrder) { cat in
-                    let selected = match == nil && cat == category
-                    Button {
-                        category = cat
-                        resetShop()
-                    } label: {
-                        Text(cat.thaiName)
-                            .font(.jakarta(14, .semibold))
-                            .foregroundStyle(selected ? theme.bg : theme.muted)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 40)
-                            .background(Capsule().fill(selected ? theme.ink : theme.pillBg))
-                            .overlay(Capsule().strokeBorder(selected ? .clear : theme.ring, lineWidth: 1))
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(PressableStyle())
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
-            .padding(.horizontal, 16)
-        }
-        .padding(.horizontal, -16)
-    }
-
     // MARK: - Answer
 
     @ViewBuilder
     private func answer(_ sheet: CardSheetData, now: Date) -> some View {
-        let rec = recommendation(sheet, now: now)
         if cardStore.cards.isEmpty {
             BezelCard {
                 VStack(alignment: .leading, spacing: 12) {
@@ -247,31 +215,33 @@ struct CardsTabView: View {
                     PillButton("เพิ่มบัตร", systemImage: "plus") { isAddingCard = true }
                 }
             }
-        } else if let rec, let answer = CardAnswer.make(rec, usage: sheet.usage, capGroups: cardStore.capGroups) {
-            VStack(alignment: .leading, spacing: 4) {
-                CardAnswerView(answer: answer)
-                if answer.capText != nil {
-                    Text(sheet.asOfText).font(.jakarta(11.5)).foregroundStyle(theme.muted).padding(.horizontal, 12)
+        } else if let match {
+            if let rec = recommendation(match, sheet, now: now),
+               let answer = CardAnswer.make(rec, usage: sheet.usage, capGroups: cardStore.capGroups) {
+                VStack(alignment: .leading, spacing: 4) {
+                    CardAnswerView(answer: answer)
+                    if answer.capText != nil {
+                        Text(sheet.asOfText).font(.jakarta(11.5)).foregroundStyle(theme.muted).padding(.horizontal, 12)
+                    }
+                    if answer.requiresRegistration {
+                        Text("ต้องลงทะเบียน").font(.jakarta(12.5, .semibold)).foregroundStyle(theme.warnFg)
+                            .padding(.horizontal, 12)
+                    }
                 }
-                if answer.requiresRegistration {
-                    Text("ต้องลงทะเบียน").font(.jakarta(12.5, .semibold)).foregroundStyle(theme.warnFg)
-                        .padding(.horizontal, 12)
+            } else {
+                BezelCard {
+                    Text("ไม่มีบัตรที่ได้เงินคืนหมวดนี้").font(.jakarta(14)).foregroundStyle(theme.muted)
                 }
-            }
-        } else {
-            BezelCard {
-                Text("ไม่มีบัตรที่ได้เงินคืนหมวดนี้").font(.jakarta(14)).foregroundStyle(theme.muted)
             }
         }
     }
 
-    /// The shop result's (category, merchant) when there is one, else the selected pill's category.
-    private func recommendation(_ sheet: CardSheetData, now: Date) -> CardRewards.CategoryRecommendation? {
-        let id = match == nil ? category.rawValue : "query"
-        return CardRewards.recommendation(id: id, category: match?.category ?? category,
-                                          merchants: match.map { [$0.merchant] } ?? [], cards: sheet.cards,
-                                          rules: cardStore.rules, capGroups: cardStore.capGroups,
-                                          usage: sheet.usage, date: now)
+    /// The best card for the asked shop's (category, merchant).
+    private func recommendation(_ match: ShopMatch, _ sheet: CardSheetData, now: Date) -> CardRewards.CategoryRecommendation? {
+        CardRewards.recommendation(id: "query", category: match.category,
+                                   merchants: [match.merchant], cards: sheet.cards,
+                                   rules: cardStore.rules, capGroups: cardStore.capGroups,
+                                   usage: sheet.usage, date: now)
     }
 
     private var categoryPicker: some View {

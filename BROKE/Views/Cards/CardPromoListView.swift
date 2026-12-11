@@ -5,47 +5,36 @@
 
 import SwiftUI
 
-/// "โปรเดือนนี้": one section per active card, then the inactive cards and "+ เพิ่มบัตร".
+/// Swipe through the active cards; the selected card's promos show below, then inactive cards and "+ เพิ่มบัตร".
 struct CardPromoListView: View {
     @EnvironmentObject var cardStore: CardStore
     @EnvironmentObject var refresher: PromoRefresher
     @EnvironmentObject var theme: ThemeManager
+    @State private var selectedId: UUID?
     @State private var editing: CreditCard?
     @State private var isAdding = false
+    @State private var detail: CardRule?
+
+    private static let artSize = CGSize(width: 276, height: 174)
 
     var body: some View {
         let now = Date()
+        let active = cardStore.cards.filter(\.isActive)
         let inactive = cardStore.cards.filter { !$0.isActive }
-        VStack(alignment: .leading, spacing: 14) {
-            Text("โปรเดือนนี้")
-                .font(.jakarta(17, .bold))
-                .foregroundStyle(theme.ink)
-                .padding(.horizontal, 4)
-                .padding(.top, 8)
-            ForEach(cardStore.cards.filter(\.isActive)) { card in
-                section(card, now: now)
-            }
-            if !inactive.isEmpty {
-                BezelCard {
-                    DisclosureGroup {
-                        ForEach(inactive) { card in
-                            Button { editing = card } label: {
-                                HStack(spacing: 12) {
-                                    thumb(card)
-                                    Text(card.name).font(.jakarta(14.5, .semibold)).foregroundStyle(theme.ink)
-                                    Spacer(minLength: 0)
-                                }
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    } label: {
-                        Text("ปิดใช้งาน \(inactive.count) ใบ").font(.jakarta(14, .semibold)).foregroundStyle(theme.muted)
-                    }
-                    .tint(theme.muted)
+        let current = active.first { $0.id == selectedId } ?? active.first
+        VStack(spacing: 14) {
+            if let current {
+                VStack(spacing: 12) {
+                    pager(active)
+                    if active.count > 1 { dots(active, current: current) }
+                    title(current)
                 }
+                panel(current, now: now)
+                Text("แตะโปรเพื่อดูเงื่อนไขเต็ม")
+                    .font(.jakarta(12.5))
+                    .foregroundStyle(theme.muted)
             }
+            if !inactive.isEmpty { inactiveList(inactive) }
             Button { isAdding = true } label: {
                 Text("+ เพิ่มบัตร")
                     .font(.jakarta(14.5, .semibold))
@@ -59,32 +48,106 @@ struct CardPromoListView: View {
         }
         .sheet(item: $editing) { CardEditForm(card: $0, isNew: false) }
         .sheet(isPresented: $isAdding) { CardEditForm(card: CreditCard(name: "", searchName: ""), isNew: true) }
+        .sheet(item: $detail) { PromoDetailSheet(rule: $0) }
     }
 
-    // MARK: - Card section
+    // MARK: - Pager
 
-    private func section(_ card: CreditCard, now: Date) -> some View {
-        let info = cardStore.fetchInfo[card.id]
-        let isThisMonth = info?.month == CardStore.monthKey(now)
-        let listed = cardStore.listedRules(for: card.id, on: now)
-        let hidden = cardStore.hiddenRules(for: card.id, on: now)
-        return BezelCard {
-            VStack(alignment: .leading, spacing: 0) {
-                header(card)
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(listed) { rule in
-                        row(rule, action: "ซ่อน") { cardStore.hideRule(id: rule.id) }
+    private func pager(_ cards: [CreditCard]) -> some View {
+        GeometryReader { geo in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 14) {
+                    ForEach(cards) { card in
+                        Button { editing = card } label: { CardArtView(card: card, size: Self.artSize) }
+                            .buttonStyle(PressableStyle())
+                            .scrollTransition { content, phase in
+                                content.opacity(phase.isIdentity ? 1 : 0.45).scaleEffect(phase.isIdentity ? 1 : 0.9)
+                            }
+                            .accessibilityLabel(card.name)
+                            .accessibilityHint("แตะเพื่อแก้ไขบัตร ปัดซ้ายขวาเพื่อเปลี่ยนบัตร")
                     }
                 }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $selectedId)
+            .contentMargins(.horizontal, max(0, (geo.size.width - Self.artSize.width) / 2), for: .scrollContent)
+        }
+        .frame(height: Self.artSize.height + 12)
+        .padding(.horizontal, -16)
+    }
+
+    private func dots(_ cards: [CreditCard], current: CreditCard) -> some View {
+        HStack(spacing: 6) {
+            ForEach(cards) { card in
+                Capsule()
+                    .fill(card.id == current.id ? theme.ink : theme.ink.opacity(0.22))
+                    .frame(width: card.id == current.id ? 18 : 6, height: 6)
+            }
+        }
+        .animation(Motion.press, value: current.id)
+        .accessibilityHidden(true)
+    }
+
+    private func title(_ card: CreditCard) -> some View {
+        VStack(spacing: 3) {
+            HStack(spacing: 8) {
+                Text(card.name).font(.jakarta(18, .bold)).foregroundStyle(theme.ink).lineLimit(1)
+                switch refresher.states[card.id] {
+                case .loading?:
+                    ProgressView()
+                case .failed?:
+                    Button("ลองใหม่") { Task { await refresher.retry(card.id) } }
+                        .font(.jakarta(13, .semibold))
+                        .foregroundStyle(theme.accentText)
+                        .frame(minHeight: 44)
+                        .disabled(refresher.isRunning)
+                default:
+                    EmptyView()
+                }
+            }
+            if let sub = PromoLine.cardSubline(card: card, base: everydayBase(card)) {
+                Text(sub).font(.jakarta(13)).foregroundStyle(theme.muted).lineLimit(1)
+            }
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    private func everydayBase(_ card: CreditCard) -> CardRule? {
+        cardStore.approvedRules.first {
+            $0.cardId == card.id && $0.kind == .base && $0.spendCategory == .other && $0.merchants.isEmpty
+        }
+    }
+
+    // MARK: - Promo panel
+
+    private func panel(_ card: CreditCard, now: Date) -> some View {
+        let info = cardStore.fetchInfo[card.id]
+        let isThisMonth = info?.month == CardStore.monthKey(now)
+        let monthly = cardStore.listedRules(for: card.id, on: now)
+        let hidden = cardStore.hiddenRules(for: card.id, on: now)
+        // Merchant and category rates first; the everyday rate last.
+        let always = cardStore.approvedRules
+            .filter { $0.cardId == card.id && $0.kind == .base && CardRewards.isValid($0, on: now) }
+            .sorted { !isEveryday($0) && isEveryday($1) }
+        return BezelCard {
+            VStack(alignment: .leading, spacing: 0) {
+                sectionTitle("โปรเดือนนี้")
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(monthly) { row($0, now: now, accent: true) }
+                }
                 .opacity(isThisMonth ? 1 : 0.55)
-                if isThisMonth && listed.isEmpty {
-                    Text("ไม่พบโปรเดือนนี้").font(.jakarta(13)).foregroundStyle(theme.muted).padding(.top, 10)
+                if monthly.isEmpty {
+                    Text(isThisMonth ? "เดือนนี้ไม่มีโปรพิเศษ" : "ยังไม่ได้หาโปรเดือนนี้")
+                        .font(.jakarta(14)).foregroundStyle(theme.muted).padding(.vertical, 8)
+                }
+                if !always.isEmpty {
+                    sectionTitle("ได้ตลอด").padding(.top, 10)
+                    ForEach(always) { row($0, now: now, accent: false) }
                 }
                 if !hidden.isEmpty {
                     DisclosureGroup {
-                        ForEach(hidden) { rule in
-                            row(rule, action: "แสดง") { cardStore.unhideRule(id: rule.id) }
-                        }
+                        ForEach(hidden) { row($0, now: now, accent: false) }
                     } label: {
                         Text("ซ่อนไว้ \(hidden.count) รายการ").font(.jakarta(13)).foregroundStyle(theme.muted)
                     }
@@ -96,111 +159,75 @@ struct CardPromoListView: View {
         }
     }
 
-    private func header(_ card: CreditCard) -> some View {
-        HStack(spacing: 12) {
-            Button { editing = card } label: {
-                HStack(spacing: 12) {
-                    thumb(card)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(card.name).font(.jakarta(15, .bold)).foregroundStyle(theme.ink).lineLimit(1)
-                        if let sub = subline(card) {
-                            Text(sub).font(.jakarta(12.5)).foregroundStyle(theme.muted).lineLimit(1)
-                        }
+    private func isEveryday(_ rule: CardRule) -> Bool { rule.spendCategory == .other && rule.merchants.isEmpty }
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.jakarta(13, .semibold))
+            .foregroundStyle(theme.muted)
+            .padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func row(_ rule: CardRule, now: Date, accent: Bool) -> some View {
+        let line = PromoLine.make(rule, capGroups: cardStore.capGroups, now: now)
+        return Button { detail = rule } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(line.place).font(.jakarta(15, .semibold)).foregroundStyle(theme.ink).lineLimit(2)
+                    if line.needsRegistration || !line.condition.isEmpty {
+                        conditionText(line).font(.jakarta(12.5)).lineLimit(1)
                     }
-                    Spacer(minLength: 0)
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            switch refresher.states[card.id] {
-            case .loading?:
-                ProgressView()
-            case .failed?:
-                Button("ลองใหม่") { Task { await refresher.retry(card.id) } }
-                    .font(.jakarta(13, .semibold))
-                    .foregroundStyle(theme.accentText)
-                    .frame(minHeight: 44)
-                    .disabled(refresher.isRunning)
-            default:
-                EmptyView()
-            }
-        }
-    }
-
-    /// "ปกติคืน 1% · ตัดรอบวันที่ 25": the card's everything-else base rate and statement day, when known.
-    private func subline(_ card: CreditCard) -> String? {
-        let base = cardStore.approvedRules.first {
-            $0.cardId == card.id && $0.kind == .base && $0.spendCategory == .other && $0.merchants.isEmpty
-        }
-        let rate = base.flatMap { CardRewards.ratePercent($0, card: card) }
-        let parts = [rate.map { "ปกติคืน \(CardFormat.rate($0))" }, card.statementDay.map { "ตัดรอบวันที่ \($0)" }]
-            .compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    @ViewBuilder
-    private func thumb(_ card: CreditCard) -> some View {
-        if let asset = card.artAssetName {
-            Image(decorative: asset).resizable().scaledToFill()
-                .frame(width: 42, height: 27)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        } else {
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(LinearGradient(colors: [Color(hex: "1D2A55"), Color(hex: "0D1328")],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: 42, height: 27)
-        }
-    }
-
-    // MARK: - Rule row
-
-    private func row(_ rule: CardRule, action: String, perform: @escaping () -> Void) -> some View {
-        let name = rule.merchants.isEmpty ? rule.spendCategory.thaiName : rule.merchants.joined(separator: ", ")
-        var pieces: [String] = []
-        if rule.kind == .info, !rule.note.isEmpty { pieces.append(rule.note) }
-        if let to = rule.validTo { pieces.append("ถึง \(CardFormat.dayMonth(to))") }
-        if let id = rule.capGroupId, let cap = cardStore.capGroups.first(where: { $0.id == id }) {
-            pieces.append("สูงสุด \(CardFormat.num(cap.rewardCapTHB))฿/รอบ")
-        }
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                if let reward = rewardText(rule) {
-                    Text("\(name) \(Text(reward).foregroundStyle(theme.accentText))")
-                        .font(.jakarta(14.5, .semibold)).foregroundStyle(theme.ink)
-                } else {
-                    Text(name).font(.jakarta(14.5, .semibold)).foregroundStyle(theme.ink)
-                }
-                if rule.requiresRegistration || !pieces.isEmpty {
-                    HStack(spacing: 0) {
-                        if rule.requiresRegistration {
-                            Text("ต้องลงทะเบียน").foregroundStyle(theme.warnFg)
-                            if !pieces.isEmpty { Text(" · ") }
-                        }
-                        Text(pieces.joined(separator: " · "))
+                Spacer(minLength: 0)
+                if let amount = line.amount {
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(amount.value)
+                            .font(.jakarta(17, .heavy))
+                            .foregroundStyle(accent ? theme.accentText : theme.ink)
+                        Text(amount.per).font(.jakarta(12)).foregroundStyle(theme.muted)
                     }
-                    .font(.jakarta(12.5))
-                    .foregroundStyle(theme.muted)
+                    .lineLimit(1)
+                    .fixedSize()
                 }
             }
-            Spacer(minLength: 0)
-            Button(action, action: perform)
-                .font(.jakarta(13))
-                .foregroundStyle(theme.muted)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 32)
-                .overlay(Capsule().strokeBorder(theme.ring, lineWidth: 1))
-                .contentShape(Capsule())
-                .frame(minHeight: 44)
+            .multilineTextAlignment(.leading)
+            .padding(.vertical, 11)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 10)
+        .buttonStyle(.plain)
         .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
+        .accessibilityElement(children: .combine)
     }
 
-    private func rewardText(_ rule: CardRule) -> String? {
-        switch rule.reward {
-        case .cashbackPercent(let v)?: return "คืน \(CardFormat.num(v))%"
-        case .pointsPerTHB(let v)?: return "x\(CardFormat.num(v)) แต้ม/บาท"
-        case nil: return nil
+    private func conditionText(_ line: PromoLine) -> Text {
+        let tag = line.needsRegistration ? Text("ต้องลงทะเบียน").foregroundStyle(theme.warnFg) : Text("")
+        let gap = line.needsRegistration && !line.condition.isEmpty ? " · " : ""
+        return Text("\(tag)\(gap)\(line.condition)").foregroundStyle(theme.muted)
+    }
+
+    // MARK: - Inactive cards
+
+    private func inactiveList(_ cards: [CreditCard]) -> some View {
+        BezelCard {
+            DisclosureGroup {
+                ForEach(cards) { card in
+                    Button { editing = card } label: {
+                        HStack(spacing: 12) {
+                            CardArtView(card: card, size: CGSize(width: 42, height: 27))
+                            Text(card.name).font(.jakarta(14.5, .semibold)).foregroundStyle(theme.ink)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            } label: {
+                Text("ปิดใช้งาน \(cards.count) ใบ").font(.jakarta(14, .semibold)).foregroundStyle(theme.muted)
+            }
+            .tint(theme.muted)
         }
     }
 
@@ -240,5 +267,109 @@ struct CardPromoListView: View {
         if let html = info.searchSuggestionsHTML, !html.isEmpty {
             SearchSuggestionsView(html: html).frame(height: 60).padding(.top, 8)
         }
+    }
+}
+
+/// A card's bundled art, or a plain navy card with its name when none is bundled.
+struct CardArtView: View {
+    let card: CreditCard
+    let size: CGSize
+
+    var body: some View {
+        let radius = size.width * 0.05
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        Group {
+            if let asset = card.artAssetName {
+                Image(decorative: asset).resizable().scaledToFill()
+            } else {
+                LinearGradient(colors: [Color(hex: "1D2A55"), Color(hex: "0D1328")],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .overlay(alignment: .bottomLeading) {
+                        if size.width > 100 {
+                            Text(card.shortName)
+                                .font(.jakarta(15, .bold))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .padding(16)
+                        }
+                    }
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 1))
+        .shadow(color: .black.opacity(size.width > 100 ? 0.45 : 0), radius: 14, y: 10)
+    }
+}
+
+/// Full detail of one promo: every merchant, every condition, the note, its source, and hide or show.
+struct PromoDetailSheet: View {
+    let rule: CardRule
+    @EnvironmentObject var cardStore: CardStore
+    @EnvironmentObject var theme: ThemeManager
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let line = PromoLine.make(rule, capGroups: cardStore.capGroups, now: Date())
+        let card = cardStore.cards.first { $0.id == rule.cardId }
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let card { Text(card.name).font(.jakarta(13)).foregroundStyle(theme.muted) }
+                        Text(rule.merchants.isEmpty ? line.place : rule.merchants.joined(separator: ", "))
+                            .font(.jakarta(20, .bold)).foregroundStyle(theme.ink)
+                        if let amount = line.amount {
+                            Text("\(amount.value) \(amount.per)")
+                                .font(.jakarta(17, .heavy)).foregroundStyle(theme.accentText)
+                        }
+                    }
+                    let terms = conditions
+                    if !terms.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(terms, id: \.self) { term in
+                                Label(term, systemImage: "checkmark")
+                                    .font(.jakarta(14))
+                                    .foregroundStyle(term == Self.registration ? theme.warnFg : theme.ink)
+                            }
+                        }
+                    }
+                    if !rule.note.isEmpty {
+                        Text(rule.note).font(.jakarta(14)).foregroundStyle(theme.muted)
+                    }
+                    if let source = rule.sourceURL.flatMap(URL.init(string:)) {
+                        Link("ดูที่มาของโปรนี้", destination: source)
+                            .font(.jakarta(14, .semibold)).foregroundStyle(theme.accentText)
+                    }
+                    if rule.kind != .base {
+                        let hidden = rule.status == .hidden
+                        PillButton(hidden ? "แสดงโปรนี้" : "ซ่อนโปรนี้", systemImage: hidden ? "eye" : "eye.slash") {
+                            if hidden { cardStore.unhideRule(id: rule.id) } else { cardStore.hideRule(id: rule.id) }
+                            dismiss()
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+            }
+            .background(theme.bg.ignoresSafeArea())
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("ปิด") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private static let registration = "ต้องลงทะเบียนก่อนใช้"
+
+    private var conditions: [String] {
+        var terms: [String] = []
+        if rule.requiresRegistration { terms.append(Self.registration) }
+        if rule.stacksOnBase { terms.append("ได้เพิ่มจากอัตราปกติ") }
+        if let min = rule.minSpendPerTxn { terms.append("ขั้นต่ำ \(CardFormat.baht(min)) ต่อครั้ง") }
+        if let id = rule.capGroupId, let cap = cardStore.capGroups.first(where: { $0.id == id }) {
+            terms.append("ได้สูงสุด \(CardFormat.baht(cap.rewardCapTHB)) ต่อรอบบัตร")
+        }
+        if let to = rule.validTo { terms.append("ใช้ได้ถึง \(CardFormat.dayMonth(to))") }
+        return terms
     }
 }
