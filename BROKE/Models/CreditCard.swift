@@ -122,6 +122,8 @@ struct CardRule: Identifiable, Codable, Equatable {
     var spendCategory: SpendCategory
     var merchants: [String] = []
     var reward: Reward?
+    /// Name of the points a points reward pays ("The 1", "UOB"); nil for cashback or when unknown.
+    var pointsProgram: String?
     var stacksOnBase: Bool = false
     var minSpendPerTxn: Double?
     var capGroupId: String?
