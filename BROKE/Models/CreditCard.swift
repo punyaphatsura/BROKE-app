@@ -69,6 +69,8 @@ struct CreditCard: Identifiable, Codable, Equatable {
     var isActive: Bool = true
     /// `CatalogCard.id` when the card was added from the bundled catalog; its art is downloaded on add.
     var catalogId: Int?
+    /// The category the cardholder picked with the bank for a "หมวดที่เลือกไว้" reward (CardX Up2Me); nil when none.
+    var chosenCategory: SpendCategory?
 
     /// Trim, lowercase, collapse whitespace runs. Used for every label comparison.
     static func normalize(_ label: String) -> String {

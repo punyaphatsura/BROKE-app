@@ -18,6 +18,7 @@ struct CardEditForm: View {
     @State private var statementDay: Int?
     @State private var pointValue: Double?
     @State private var bank: Bank?
+    @State private var chosenCategory: SpendCategory?
     @State private var isActive: Bool
     @State private var error: String?
 
@@ -30,6 +31,7 @@ struct CardEditForm: View {
         _statementDay = State(initialValue: card.statementDay)
         _pointValue = State(initialValue: card.pointValueTHB)
         _bank = State(initialValue: card.bank)
+        _chosenCategory = State(initialValue: card.chosenCategory)
         _isActive = State(initialValue: card.isActive)
     }
 
@@ -89,10 +91,27 @@ struct CardEditForm: View {
                                     .accessibilityLabel("มูลค่าแต้ม บาทต่อแต้ม")
                             }
                             .overlay(alignment: .top) { divider }
+                            row("หมวดที่เลือกกับธนาคาร") {
+                                menu(chosenCategory?.thaiName ?? "ไม่ระบุ") {
+                                    Picker("หมวดที่เลือกกับธนาคาร", selection: $chosenCategory) {
+                                        Text("ไม่ระบุ").tag(SpendCategory?.none)
+                                        ForEach(SpendCategory.pickerOrder.filter { $0 != .other }) {
+                                            Label($0.thaiName, systemImage: $0.icon).tag(SpendCategory?.some($0))
+                                        }
+                                    }
+                                }
+                            }
+                            .overlay(alignment: .top) { divider }
                         }
                         .padding(.horizontal, 16)
                         .bezelCore()
                     }
+                    Text("สำหรับบัตรที่ให้เลือกหมวดรับแต้มพิเศษเอง เช่น CardX Up2Me")
+                        .font(.jakarta(12))
+                        .foregroundStyle(theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.top, -8)
 
                     BezelShell {
                         Toggle(isOn: $isActive) {
@@ -182,6 +201,7 @@ struct CardEditForm: View {
         card.pointValueTHB = pointValue
         card.bank = banks.contains(where: { $0 == bank }) ? bank : nil
         card.isActive = isActive
+        card.chosenCategory = chosenCategory
         do {
             if isNew {
                 try cardStore.addCard(card)

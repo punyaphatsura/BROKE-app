@@ -29,7 +29,7 @@ enum CardPicker {
 
     struct Pick: Equatable {
         let top: Option?
-        /// One sure option per other card, best first, then the unsure options.
+        /// One sure option per other card, best first, then the unsure options that would beat their card's sure one.
         let others: [Option]
         let isPinned: Bool
     }
@@ -43,13 +43,38 @@ enum CardPicker {
 
     static func merchantId(_ rule: CardRule) -> String { "m-\(rule.id.uuidString)" }
     static func categoryId(_ category: SpendCategory) -> String { "c-\(category.rawValue)" }
+    static func chosenId(_ rule: CardRule) -> String { "k-\(rule.id.uuidString)" }
+    static func birthdayId(_ rule: CardRule) -> String { "b-\(rule.id.uuidString)" }
 
     /// One Noul per merchant rule and one per category that a category rule covers. The everyday rate and
     /// `overseas` need no question: the first always applies, the second follows the shop's own category.
+    /// A promo with no merchants and no category gets two Nouls on its wording (chosen category, birthday),
+    /// plus the category its card has chosen.
     static func questions(shop: ShopMatch, cards: [CreditCard], rules: [CardRule], date: Date) -> [String: JevNoul] {
         var questions: [String: JevNoul] = [:]
         for rule in eligible(cards: cards, rules: rules, capGroups: [], usage: .init(earned: [:], asOf: nil), date: date) {
-            if !rule.merchants.isEmpty {
+            if isConditional(rule) {
+                questions[chosenId(rule)] = JevNoul(
+                    instructions: .object([
+                        "question": .string("Does this card reward apply only to spending in a category that the cardholder picks for themselves?"),
+                        "reward": .string(rule.note),
+                    ]),
+                    criteria: .init(
+                        true: "The reward is for a category the cardholder selects or registers, such as 'the lifestyle category you chose'.",
+                        false: "The reward is for named merchants, a category the bank fixed, or all spending."))
+                questions[birthdayId(rule)] = JevNoul(
+                    instructions: .object([
+                        "question": .string("Does this card reward apply only around the cardholder's birthday, such as on the birthday or in the birthday month?"),
+                        "reward": .string(rule.note),
+                    ]),
+                    criteria: .init(
+                        true: "The reward needs the purchase to fall on or near the cardholder's birthday.",
+                        false: "The reward has no birthday condition, even if it has other conditions such as a month, a category or a minimum spend."))
+                if let chosen = cards.first(where: { $0.id == rule.cardId })?.chosenCategory,
+                   let description = categoryDescriptions[chosen] {
+                    questions[categoryId(chosen)] = JevNoul(instructions: .string("Is `shop` \(description)?"))
+                }
+            } else if !rule.merchants.isEmpty {
                 questions[merchantId(rule)] = JevNoul(
                     instructions: .object([
                         "question": .string("Is `shop` one of these merchants, or a branch of one of them?"),
@@ -89,7 +114,7 @@ enum CardPicker {
             let everydayRate = own.filter { $0.kind == .base && isEveryday($0) }
                 .compactMap { CardRewards.ratePercent($0, card: card) }.max()
             let options = own.compactMap { rule -> Option? in
-                let (tier, p) = judge(rule, shop: shop, answers: answers)
+                let (tier, p) = judge(rule, card: card, shop: shop, answers: answers)
                 guard p >= no else { return nil }
                 let value = CardRewards.ratePercent(rule, card: card).map {
                     $0 + (rule.kind != .base && rule.stacksOnBase ? everydayRate ?? 0 : 0)
@@ -98,7 +123,7 @@ enum CardPicker {
             }
             guard let best = sorted(options.filter(\.isSure)).first else { continue }
             sure.append(best)
-            if let maybe = sorted(options.filter { !$0.isSure && $0.tier < best.tier }).first { unsure.append(maybe) }
+            if let maybe = sorted([best] + options.filter { !$0.isSure }).first, maybe != best { unsure.append(maybe) }
         }
         let ranked = sorted(sure)
         let pinned = ranked.first { $0.card.id == pinnedCardId }
@@ -108,13 +133,36 @@ enum CardPicker {
 
     private static func isEveryday(_ rule: CardRule) -> Bool { rule.spendCategory == .other && rule.merchants.isEmpty }
 
+    /// A promo that names neither merchants nor a category: its condition is only in its wording.
+    private static func isConditional(_ rule: CardRule) -> Bool { rule.kind != .base && isEveryday(rule) }
+
+    /// Below `no` the rule does not apply, between `no` and `yes` it may: an unsure option.
+    private static let maybe = 0.5
+
     /// The rule's tier and the probability that it covers `shop`.
-    private static func judge(_ rule: CardRule, shop: ShopMatch, answers: [String: Double]) -> (Tier, Double) {
+    ///
+    /// A conditional promo: chosen-category yes reads as a category rule for the card's chosen category
+    /// (unsure when none is set); chosen-category unsure is an unsure everyday rate; no is the everyday rate.
+    /// A birthday condition, yes or unsure, makes it unsure: the app does not know the birthday.
+    private static func judge(_ rule: CardRule, card: CreditCard, shop: ShopMatch, answers: [String: Double]) -> (Tier, Double) {
         if !rule.merchants.isEmpty { return (.merchant, answers[merchantId(rule)] ?? 0) }
-        switch rule.spendCategory {
+        guard isConditional(rule) else { return judge(rule.spendCategory, shop: shop, answers: answers) }
+        let chosen = answers[chosenId(rule)] ?? 0
+        var result: (Tier, Double)
+        if chosen >= yes {
+            result = card.chosenCategory.map { judge($0, shop: shop, answers: answers) } ?? (.category, maybe)
+        } else {
+            result = (.everyday, chosen > no ? maybe : 1)
+        }
+        if (answers[birthdayId(rule)] ?? 0) > no { result.1 = min(result.1, maybe) }
+        return result
+    }
+
+    private static func judge(_ category: SpendCategory, shop: ShopMatch, answers: [String: Double]) -> (Tier, Double) {
+        switch category {
         case .other: return (.everyday, 1)
         case .overseas: return (.category, shop.category == .overseas ? 1 : 0)
-        default: return (.category, answers[categoryId(rule.spendCategory)] ?? 0)
+        default: return (.category, answers[categoryId(category)] ?? 0)
         }
     }
 

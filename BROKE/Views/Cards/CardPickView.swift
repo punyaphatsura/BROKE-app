@@ -122,6 +122,8 @@ extension CardPicker.Option {
     var reason: String {
         switch tier {
         case .merchant: return "โปรระบุชื่อร้านนี้"
+        case .category where rule.spendCategory == .other:
+            return "โปรหมวดที่เลือกไว้" + (card.chosenCategory.map { " (\($0.thaiName))" } ?? "")
         case .category: return "โปรหมวด\(rule.spendCategory.thaiName)"
         case .everyday: return "อัตราปกติ ไม่มีโปรเฉพาะร้านนี้"
         }

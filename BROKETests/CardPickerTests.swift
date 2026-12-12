@@ -157,6 +157,78 @@ struct CardPickerTests {
                                                              "ห้างสรรพสินค้า", "บันเทิง", "ท่องเที่ยว", "ต่างประเทศ", "อื่นๆ"])
     }
 
+    // MARK: Chosen-category and birthday promos (CardX Up2Me)
+
+    private var up2me: CreditCard { var c = CreditCard(name: "CardX Up2Me", searchName: "up2me"); c.pointValueTHB = 0.1; return c }
+    private var kbank: CreditCard { CreditCard(name: "KBank Titanium", searchName: "kbank") }
+    private let mk = ShopMatch(merchant: "MK Restaurants", category: .dining, isGuess: false, memoryKey: "mk")
+
+    /// Up2Me base 0.4%, 3x on the chosen category (1.2%), 5x on it in the birthday month (2%); KBank 1% dining, 0.25% else.
+    private func diningRules(_ up: CreditCard, _ kb: CreditCard) -> (threeX: CardRule, fiveX: CardRule, all: [CardRule]) {
+        let threeX = rule(up, .promo, .other, .pointsPerTHB(0.12))
+        let fiveX = rule(up, .promo, .other, .pointsPerTHB(0.2))
+        return (threeX, fiveX, [rule(up, .base, .other, .pointsPerTHB(0.04)), threeX, fiveX,
+                                rule(kb, .base, .dining, .cashbackPercent(1)), rule(kb, .base, .other, .cashbackPercent(0.25))])
+    }
+
+    private func diningAnswers(_ r: (threeX: CardRule, fiveX: CardRule, all: [CardRule])) -> [String: Double] {
+        [CardPicker.chosenId(r.threeX): 0.9, CardPicker.birthdayId(r.threeX): 0.05,
+         CardPicker.chosenId(r.fiveX): 0.93, CardPicker.birthdayId(r.fiveX): 0.81,
+         CardPicker.categoryId(.dining): 0.97]
+    }
+
+    @Test func questions_askChosenAndBirthdayPerConditionalPromo_andTheChosenCategory() {
+        var up = up2me
+        up.chosenCategory = .dining
+        let r = diningRules(up, kbank)
+        let qs = CardPicker.questions(shop: tops, cards: [up], rules: r.all.filter { $0.cardId == up.id }, date: now)
+        #expect(Set(qs.keys) == [CardPicker.chosenId(r.threeX), CardPicker.birthdayId(r.threeX),
+                                 CardPicker.chosenId(r.fiveX), CardPicker.birthdayId(r.fiveX),
+                                 CardPicker.categoryId(.dining)])
+    }
+
+    @Test func chosenCategoryPromo_ranksAsThatCategory_andBeatsLowerCategoryRate() {
+        var up = up2me
+        up.chosenCategory = .dining
+        let kb = kbank
+        let r = diningRules(up, kb)
+        let p = CardPicker.pick(shop: mk, answers: diningAnswers(r), cards: [kb, up], rules: r.all,
+                                capGroups: [], usage: noUsage, pinnedCardId: nil, date: now)
+        #expect(p.top?.rule == r.threeX)
+        #expect(p.top?.tier == .category)
+        #expect(p.top?.reason == "โปรหมวดที่เลือกไว้ (อาหาร)")
+        #expect(p.others.first?.card.id == kb.id)
+        // The birthday-month 5x is only "อาจใช้ได้".
+        #expect(p.others.contains { $0.rule == r.fiveX && !$0.isSure })
+    }
+
+    @Test func chosenCategoryPromo_notOnTop_whenShopIsAnotherCategory_orNoCategorySet() {
+        var up = up2me
+        up.chosenCategory = .online
+        let kb = kbank
+        let r = diningRules(up, kb)
+        let p = CardPicker.pick(shop: mk, answers: diningAnswers(r), cards: [kb, up], rules: r.all,
+                                capGroups: [], usage: noUsage, pinnedCardId: nil, date: now)
+        #expect(p.top?.card.id == kb.id)
+        #expect(!p.others.contains { $0.rule == r.threeX })
+
+        let bare = up2me
+        let unset = diningRules(bare, kb)
+        let q = CardPicker.pick(shop: mk, answers: diningAnswers(unset), cards: [kb, bare], rules: unset.all,
+                                capGroups: [], usage: noUsage, pinnedCardId: nil, date: now)
+        #expect(q.top?.card.id == kb.id)
+        #expect(q.others.contains { $0.card.id == bare.id && $0.tier == .category && !$0.isSure })
+    }
+
+    @Test func conditionalPromoWithNoChoiceOrBirthday_staysEveryday() {
+        let allSpend = rule(jcb, .promo, .other, .pointsPerTHB(0.08))
+        let p = pick(topsRules + [allSpend], answers: [CardPicker.merchantId(topsRules[2]): 0.1,
+                                                       CardPicker.chosenId(allSpend): 0.02, CardPicker.birthdayId(allSpend): 0.02])
+        #expect(p.top?.rule == allSpend)
+        #expect(p.top?.tier == .everyday)
+        #expect(p.top?.isSure == true)
+    }
+
     @Test func exhaustedCapExcluded() {
         var capped = topsRules[2]
         capped.capGroupId = "g"
