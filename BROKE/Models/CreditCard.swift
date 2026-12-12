@@ -41,6 +41,11 @@ enum SpendCategory: String, Codable, CaseIterable, Identifiable {
         }
     }
 
+    /// Order of the "หมวดของร้านนี้" correction list.
+    static let pickerOrder: [SpendCategory] = [
+        .dining, .transport, .fuel, .online, .grocery, .departmentStore, .entertainment, .travel, .overseas, .other,
+    ]
+
     static func defaultFor(_ c: ExpenseCategory) -> SpendCategory {
         switch c {
         case .food: return .dining

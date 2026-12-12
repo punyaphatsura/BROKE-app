@@ -152,6 +152,11 @@ struct CardPickerTests {
         #expect(p.others.first?.card.id == noValue.id)
     }
 
+    @Test func pickerOrder_matchesSpec() {
+        #expect(SpendCategory.pickerOrder.map(\.thaiName) == ["อาหาร", "เดินทาง", "น้ำมัน", "ออนไลน์", "ซูเปอร์มาร์เก็ต",
+                                                             "ห้างสรรพสินค้า", "บันเทิง", "ท่องเที่ยว", "ต่างประเทศ", "อื่นๆ"])
+    }
+
     @Test func exhaustedCapExcluded() {
         var capped = topsRules[2]
         capped.capGroupId = "g"
