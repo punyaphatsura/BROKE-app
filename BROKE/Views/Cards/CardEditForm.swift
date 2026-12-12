@@ -8,6 +8,7 @@ import SwiftUI
 struct CardEditForm: View {
     @EnvironmentObject var cardStore: CardStore
     @EnvironmentObject var refresher: PromoRefresher
+    @EnvironmentObject var theme: ThemeManager
     @Environment(\.dismiss) private var dismiss
     let isNew: Bool
     private let original: CreditCard
@@ -38,28 +39,87 @@ struct CardEditForm: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                TextField("ชื่อบัตร", text: $name)
-                TextField("ชื่อในชีต (คั่นด้วยจุลภาค)", text: $aliases)
-                TextField("ชื่อสำหรับค้นหาโปร", text: $searchName)
-                Picker("วันตัดรอบ", selection: $statementDay) {
-                    Text("ไม่ระบุ").tag(Int?.none)
-                    ForEach(1...28, id: \.self) { Text("วันที่ \($0)").tag(Int?.some($0)) }
+            ScrollView {
+                VStack(spacing: 16) {
+                    BezelShell(title: "บัตร") {
+                        VStack(spacing: 0) {
+                            HStack(spacing: 12) {
+                                CardArtView(card: original, size: CGSize(width: 56, height: 36))
+                                field("ชื่อบัตร", text: $name, prompt: "เช่น KTC ROYAL ORCHID PLUS")
+                            }
+                            .padding(.vertical, 12)
+                            field("ชื่อสำหรับค้นหาโปร", text: $searchName, prompt: "ใช้ชื่อบัตรถ้าเว้นว่าง")
+                                .padding(.vertical, 12)
+                                .overlay(alignment: .top) { divider }
+                            field("ชื่อในชีต (คั่นด้วยจุลภาค)", text: $aliases, prompt: "ไม่ระบุ")
+                                .padding(.vertical, 12)
+                                .overlay(alignment: .top) { divider }
+                        }
+                        .padding(.horizontal, 16)
+                        .bezelCore()
+                    }
+
+                    BezelShell(title: "รอบบิลและแต้ม") {
+                        VStack(spacing: 0) {
+                            row("วันตัดรอบ") {
+                                menu(statementDay.map { "วันที่ \($0)" } ?? "ไม่ระบุ") {
+                                    Picker("วันตัดรอบ", selection: $statementDay) {
+                                        Text("ไม่ระบุ").tag(Int?.none)
+                                        ForEach(1...28, id: \.self) { Text("วันที่ \($0)").tag(Int?.some($0)) }
+                                    }
+                                }
+                            }
+                            row("ธนาคาร") {
+                                menu(bank?.rawValue ?? "ไม่ระบุ") {
+                                    Picker("ธนาคาร", selection: $bank) {
+                                        Text("ไม่ระบุ").tag(Bank?.none)
+                                        ForEach(banks) { Text($0.rawValue).tag(Bank?.some($0)) }
+                                    }
+                                }
+                            }
+                            .overlay(alignment: .top) { divider }
+                            row("มูลค่าแต้ม (฿/แต้ม)") {
+                                TextField("ไม่ระบุ", value: $pointValue, format: .number)
+                                    .keyboardType(.decimalPad)
+                                    .multilineTextAlignment(.trailing)
+                                    .font(.jakarta(15, .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.ink)
+                                    .frame(maxWidth: 120)
+                                    .accessibilityLabel("มูลค่าแต้ม บาทต่อแต้ม")
+                            }
+                            .overlay(alignment: .top) { divider }
+                        }
+                        .padding(.horizontal, 16)
+                        .bezelCore()
+                    }
+
+                    BezelShell {
+                        Toggle(isOn: $isActive) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("ใช้งานบัตรนี้").font(.jakarta(14, .semibold)).foregroundStyle(theme.ink)
+                                Text("ปิดไว้แล้วจะไม่ถูกแนะนำตอนจ่าย").font(.jakarta(12)).foregroundStyle(theme.muted)
+                            }
+                        }
+                        .toggleStyle(PillSwitchStyle())
+                        .accessibilityLabel("ใช้งานบัตรนี้")
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .bezelCore()
+                    }
+
+                    if let error {
+                        Text(error)
+                            .font(.jakarta(13, .medium))
+                            .foregroundStyle(theme.danger)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                    }
                 }
-                HStack {
-                    Text("มูลค่าแต้ม (฿/แต้ม)")
-                    Spacer()
-                    TextField("ไม่ระบุ", value: $pointValue, format: .number)
-                        .keyboardType(.decimalPad)
-                        .multilineTextAlignment(.trailing)
-                }
-                Picker("ธนาคาร", selection: $bank) {
-                    Text("ไม่ระบุ").tag(Bank?.none)
-                    ForEach(banks) { Text($0.rawValue).tag(Bank?.some($0)) }
-                }
-                Toggle("ใช้งานบัตรนี้", isOn: $isActive)
-                if let error { Text(error).foregroundStyle(.red).font(.jakarta(13)) }
+                .padding(16)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .background(theme.bg.ignoresSafeArea())
             .navigationTitle(isNew ? "เพิ่มบัตร" : "แก้ไขบัตร")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -69,6 +129,45 @@ struct CardEditForm: View {
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+        }
+    }
+
+    private var divider: some View {
+        Rectangle().fill(theme.line).frame(height: 1)
+    }
+
+    /// A muted label above an ink text field, as in the app's other sheets.
+    private func field(_ label: String, text: Binding<String>, prompt: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.jakarta(12, .medium)).foregroundStyle(theme.muted)
+            TextField(label, text: text, prompt: Text(prompt).foregroundStyle(theme.muted.opacity(0.6)))
+                .font(.jakarta(16, .medium))
+                .foregroundStyle(theme.ink)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func row<Trailing: View>(_ label: String, @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(spacing: 12) {
+            Text(label).font(.jakarta(14, .semibold)).foregroundStyle(theme.ink)
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .frame(minHeight: 44)
+        .padding(.vertical, 6)
+    }
+
+    /// The current value as a pill; tapping opens the choices.
+    private func menu<Choices: View>(_ value: String, @ViewBuilder choices: () -> Choices) -> some View {
+        Menu { choices() } label: {
+            HStack(spacing: 6) {
+                Text(value).font(.jakarta(14, .semibold))
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .bold))
+            }
+            .foregroundStyle(value == "ไม่ระบุ" ? theme.muted : theme.accentText)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(theme.pillBg))
         }
     }
 
