@@ -104,6 +104,13 @@ final class ShopQueryService {
         return match
     }
 
+    /// Drops the remembered answer behind `match` ("ไม่ใช่ร้านนี้"), so the next ask goes to Gemini again.
+    func forget(_ match: ShopMatch) {
+        var dict = memory()
+        dict[match.memoryKey] = nil
+        if let data = try? JSONEncoder().encode(dict) { defaults.set(data, forKey: Self.memoryKey) }
+    }
+
     // MARK: - Memory
 
     private func memory() -> [String: ShopMatch] {

@@ -149,4 +149,12 @@ struct ShopQueryServiceTests {
         #expect(try await svc.ask(text: "เซเว่น", rules: [], now: now) == fixed)
         #expect(c.calls == 1)
     }
+
+    @Test func forget_dropsRememberedAnswer_soNextAskGoesToGemini() async throws {
+        let (svc, _, c) = makeService(reply: #"{"merchant":"7-Eleven","category":"grocery"}"#)
+        let m = try #require(try await svc.ask(text: "เซเว่น", rules: [], now: now))
+        svc.forget(m)
+        _ = try await svc.ask(text: "เซเว่น", rules: [], now: now)
+        #expect(c.calls == 2)
+    }
 }

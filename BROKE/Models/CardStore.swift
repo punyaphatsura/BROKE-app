@@ -18,6 +18,8 @@ final class CardStore: ObservableObject {
     @Published private(set) var fetchInfo: [UUID: CardFetchInfo] = [:]
     /// Day ("yyyy-MM-dd") a promo fetch was last attempted per card.
     @Published private(set) var attemptDays: [UUID: String] = [:]
+    /// Card the owner chose for a shop ("ใช้ใบอื่น แล้วจำไว้"), keyed by normalized merchant name.
+    @Published private(set) var pins: [String: UUID] = [:]
 
     private let defaults: UserDefaults
     private let cardsKey = "creditCards"
@@ -26,6 +28,7 @@ final class CardStore: ObservableObject {
     private let fetchInfoKey = "cardFetchInfo"
     private let attemptDaysKey = "cardPromoAttemptDays"
     private let legacyRefreshKey = "cardPromoLastRefreshMonth"
+    private let pinsKey = "cardPins"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -39,6 +42,7 @@ final class CardStore: ObservableObject {
         rules = (Self.load([CardRule].self, defaults, rulesKey) ?? []).filter { CardPromoService.validationIssue($0) == nil }
         capGroups = Self.load([CapGroup].self, defaults, capGroupsKey) ?? []
         attemptDays = Self.load([UUID: String].self, defaults, attemptDaysKey) ?? [:]
+        pins = Self.load([String: UUID].self, defaults, pinsKey) ?? [:]
         var needsSave = defaults.data(forKey: cardsKey) == nil
         if let info = Self.load([UUID: CardFetchInfo].self, defaults, fetchInfoKey) {
             fetchInfo = info
@@ -73,7 +77,15 @@ final class CardStore: ObservableObject {
         if let data = try? encoder.encode(capGroups) { defaults.set(data, forKey: capGroupsKey) }
         if let data = try? encoder.encode(fetchInfo) { defaults.set(data, forKey: fetchInfoKey) }
         if let data = try? encoder.encode(attemptDays) { defaults.set(data, forKey: attemptDaysKey) }
+        if let data = try? encoder.encode(pins) { defaults.set(data, forKey: pinsKey) }
     }
+
+    func pin(_ cardId: UUID, merchant: String) {
+        pins[CreditCard.normalize(merchant)] = cardId
+        save()
+    }
+
+    func pinnedCard(for merchant: String) -> UUID? { pins[CreditCard.normalize(merchant)] }
 
     /// Active cards only, unless `includeInactive` (CSV restore keeps a deactivated card's links).
     func card(forLabel label: String, includeInactive: Bool = false) -> CreditCard? {
