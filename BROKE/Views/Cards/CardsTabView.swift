@@ -80,7 +80,7 @@ struct CardsTabView: View {
         }
         .sheet(isPresented: $isCorrecting) { categoryPicker }
         .sheet(isPresented: $isPinning) { pinPicker }
-        .sheet(isPresented: $isAddingCard) { CardEditForm(card: CreditCard(name: "", searchName: ""), isNew: true) }
+        .addCardFlow(isPresented: $isAddingCard)
     }
 
     // MARK: - Header

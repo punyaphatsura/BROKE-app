@@ -67,6 +67,8 @@ struct CreditCard: Identifiable, Codable, Equatable {
     var statementDay: Int?
     var pointValueTHB: Double?
     var isActive: Bool = true
+    /// `CatalogCard.id` when the card was added from the bundled catalog; its art is downloaded on add.
+    var catalogId: Int?
 
     /// Trim, lowercase, collapse whitespace runs. Used for every label comparison.
     static func normalize(_ label: String) -> String {

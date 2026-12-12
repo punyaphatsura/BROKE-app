@@ -7,6 +7,7 @@ import SwiftUI
 
 struct CardEditForm: View {
     @EnvironmentObject var cardStore: CardStore
+    @EnvironmentObject var refresher: PromoRefresher
     @Environment(\.dismiss) private var dismiss
     let isNew: Bool
     private let original: CreditCard
@@ -83,12 +84,30 @@ struct CardEditForm: View {
         card.bank = banks.contains(where: { $0 == bank }) ? bank : nil
         card.isActive = isActive
         do {
-            if isNew { try cardStore.addCard(card) } else { try cardStore.updateCard(card) }
+            if isNew {
+                try cardStore.addCard(card)
+                fetchArtAndPromos(for: card)
+            } else {
+                try cardStore.updateCard(card)
+            }
             dismiss()
         } catch CardStoreError.duplicateAlias(let alias) {
             error = "ชื่อ \"\(alias)\" ใช้กับบัตรอื่นแล้ว"
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// A new card gets its catalog art and this month's promos right away; nothing is fetched before it is added.
+    private func fetchArtAndPromos(for card: CreditCard) {
+        let store = cardStore
+        let refresher = refresher
+        Task {
+            if let id = card.catalogId, let entry = CatalogCard.bundled.first(where: { $0.id == id }) {
+                try? await CardArtStore.shared.download(entry.image, for: card.id)
+                store.objectWillChange.send()  // CardArtView reads the art store; redraw the cards.
+            }
+            if card.isActive { await refresher.retry(card.id) }
         }
     }
 }

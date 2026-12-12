@@ -47,7 +47,7 @@ struct CardPromoListView: View {
             .buttonStyle(PressableStyle())
         }
         .sheet(item: $editing) { CardEditForm(card: $0, isNew: false) }
-        .sheet(isPresented: $isAdding) { CardEditForm(card: CreditCard(name: "", searchName: ""), isNew: true) }
+        .addCardFlow(isPresented: $isAdding)
         .sheet(item: $detail) { PromoDetailSheet(rule: $0) }
     }
 
@@ -270,7 +270,7 @@ struct CardPromoListView: View {
     }
 }
 
-/// A card's bundled art, or a plain navy card with its name when none is bundled.
+/// A card's bundled or downloaded art, or a plain navy card with its name when it has none.
 struct CardArtView: View {
     let card: CreditCard
     let size: CGSize
@@ -281,6 +281,8 @@ struct CardArtView: View {
         Group {
             if let asset = card.artAssetName {
                 Image(decorative: asset).resizable().scaledToFill()
+            } else if let art = CardArtStore.shared.image(for: card.id) {
+                Image(uiImage: art).resizable().scaledToFill().accessibilityHidden(true)
             } else {
                 LinearGradient(colors: [Color(hex: "1D2A55"), Color(hex: "0D1328")],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
