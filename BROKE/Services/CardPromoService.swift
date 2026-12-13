@@ -32,6 +32,7 @@ final class CardPromoService {
             // Read the pages behind the markers: search snippets miss shop lists and caps the pages spell out.
             let pages = await Self.load((metadata?.groundingChunks ?? []).map { $0.web?.uri ?? "" })
             let chunkURIs = pages.map(\.uri)
+            let section = Self.pagesSection(pages)
 
             // Step 2: convert findings to JSON, no tools.
             let converter = ai.generativeModel(
@@ -39,11 +40,11 @@ final class CardPromoService {
                 generationConfig: GenerationConfig(responseMIMEType: "application/json"))
             let convResponse = try await converter.generateContent(
                 Self.conversionPrompt(searchName: card.searchName, includeBase: includeBase, month: month,
-                                      findings: findings, pages: Self.pagesSection(pages)))
+                                      findings: findings, pages: section.text))
             guard let json = convResponse.text else {
                 throw NSError(domain: "CardPromo", code: 1, userInfo: [NSLocalizedDescriptionKey: "อ่านผลโปรไม่สำเร็จ · ลองอีกครั้ง"])
             }
-            var fetch = try Self.parse(json, cardId: card.id, month: month, sourceURIs: chunkURIs)
+            var fetch = try Self.parse(json, cardId: card.id, month: month, sourceURIs: chunkURIs, readPages: section.numbers)
             fetch.sources = zip(metadata?.groundingChunks ?? [], chunkURIs).compactMap { chunk, uri in
                 guard let web = chunk.web, !uri.isEmpty else { return nil }
                 return PromoSource(title: web.title ?? uri, uri: uri)
@@ -176,17 +177,20 @@ final class CardPromoService {
         return out + ns.substring(from: last)
     }
 
-    /// The pages' text for the conversion, numbered like the [n] markers, until `budget` characters of text are used.
-    static func pagesSection(_ pages: [(uri: String, text: String?)], budget: Int = 40_000) -> String {
+    /// The pages' text for the conversion, numbered like the [n] markers, until `budget` characters of text are used;
+    /// and the numbers of the pages it holds.
+    static func pagesSection(_ pages: [(uri: String, text: String?)], budget: Int = 40_000) -> (text: String, numbers: Set<Int>) {
         var used = 0
         var parts: [String] = []
+        var numbers = Set<Int>()
         for (i, page) in pages.enumerated() {
             guard let text = page.text else { continue }
             if used + text.count > budget { break }
             used += text.count
             parts.append("[\(i + 1)] \(page.uri)\n\(text)")
+            numbers.insert(i + 1)
         }
-        return parts.joined(separator: "\n\n")
+        return (parts.joined(separator: "\n\n"), numbers)
     }
 
     static func requireGrounding(chunkCount: Int) throws {
@@ -231,7 +235,7 @@ final class CardPromoService {
             p += """
 
 
-            Pages: the text of the web pages behind the markers, numbered the same. Use them to complete the promotions in the findings: every named participating shop, caps, minimum spend, registration and exclusions. Do not add promotions that appear only in the pages. Mark facts taken from a page with its number.
+            Pages: the text of the web pages behind the markers, numbered the same. Use them to complete the promotions in the findings: every named participating shop, caps, minimum spend, registration and exclusions. Also return current promotions the pages state that the findings missed. A promotion with no stated end date (a standing card benefit) may come only from the bank's own page, never from an article, news or comparison site, and its source is that page's number. Mark facts taken from a page with its number.
 
             \(pages)
             """
@@ -322,7 +326,8 @@ final class CardPromoService {
     }
 
     /// `sourceURIs` are the grounding pages in order; a rule's `source` marker number picks one.
-    static func parse(_ text: String, cardId: UUID, month: Date, sourceURIs: [String] = []) throws -> PromoFetch {
+    /// `readPages` are the marker numbers of the pages whose text the conversion was given.
+    static func parse(_ text: String, cardId: UUID, month: Date, sourceURIs: [String] = [], readPages: Set<Int> = []) throws -> PromoFetch {
         let clean = stripBadUnicodeEscapes(text)
             .replacingOccurrences(of: "```json", with: "")
             .replacingOccurrences(of: "```", with: "")
@@ -383,8 +388,13 @@ final class CardPromoService {
             rule.validTo = raw.valid_to.flatMap { Self.ceDate($0, df) }
             // A promo is kept only when its end date is stated, year included, and the text matches the date:
             // the model has moved last year's campaign into this month before.
+            // A promo with no end date at all is a standing benefit, kept only when it cites a page read in full this fetch.
             if rule.kind == .promo {
-                guard let to = rule.validTo, let stated = raw.valid_to_th, Self.statedEnd(stated, matches: to) else { continue }
+                if let to = rule.validTo {
+                    guard let stated = raw.valid_to_th, Self.statedEnd(stated, matches: to) else { continue }
+                } else {
+                    guard let n = raw.source, readPages.contains(n) else { continue }
+                }
             }
             // A promo that states no rate (a fixed discount, a monthly spend target) is shown, not ranked.
             // One with a broken rate (0, or a type without a value) stays a promo and is dropped as before.

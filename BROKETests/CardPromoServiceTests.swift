@@ -391,14 +391,15 @@ struct CardPromoServiceTests {
     @Test func pagesSection_numbersPagesLikeTheMarkers_withinBudget() {
         let pages: [(uri: String, text: String?)] = [("https://a", "AAAA"), ("https://b", nil), ("https://c", "CCCC"), ("https://d", "DDDD")]
         let section = CardPromoService.pagesSection(pages, budget: 9)
-        #expect(section == "[1] https://a\nAAAA\n\n[3] https://c\nCCCC")
-        #expect(CardPromoService.pagesSection([("https://b", nil)]) == "")
+        #expect(section.text == "[1] https://a\nAAAA\n\n[3] https://c\nCCCC")
+        #expect(section.numbers == [1, 3])
+        #expect(CardPromoService.pagesSection([("https://b", nil)]).text == "")
     }
 
     @Test func conversionPrompt_includesPages_onlyWhenGiven() {
         let with = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F", pages: "[1] https://a\nPAGE-TEXT")
         #expect(with.contains("PAGE-TEXT"))
-        #expect(with.contains("Do not add promotions that appear only in the pages"))
+        #expect(with.contains("may come only from the bank's own page"))
         let without = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F")
         #expect(!without.contains("Pages:"))
     }
@@ -411,5 +412,29 @@ struct CardPromoServiceTests {
         #expect(conv.contains("Never multiply for a points_per_thb rule"))
         let search = CardPromoService.searchPrompt(searchName: "X", includeBase: false, month: month)
         #expect(search.contains("แยกต่อร้าน"))
+    }
+
+    @Test func parse_promoWithoutEndDate_keptOnlyFromAPageReadThisFetch() throws {
+        func rules(source: String, read: Set<Int>) throws -> [CardRule] {
+            let json = """
+            {"rules":[{"kind":"promo","spend_category":"online","merchants":["Shopee"],"reward_type":"cashback_percent","reward_value":15,
+              "valid_to":null,"valid_to_th":null,"cap_thb":30,"source":\(source)}]}
+            """
+            return try CardPromoService.parse(json, cardId: cardId, month: month, sourceURIs: ["https://a", "https://b"], readPages: read).rules
+        }
+        let kept = try rules(source: "2", read: [2])
+        #expect(kept.count == 1)
+        #expect(kept.first?.validTo == nil)
+        #expect(kept.first?.sourceURL == "https://b")
+        #expect(try rules(source: "2", read: [1]).isEmpty)
+        #expect(try rules(source: "null", read: [1, 2]).isEmpty)
+    }
+
+    @Test func parse_promoWithAGuessedDate_isDropped_evenFromAReadPage() throws {
+        let json = """
+        {"rules":[{"kind":"promo","spend_category":"dining","merchants":["MK"],"reward_type":"cashback_percent","reward_value":31,
+          "valid_to":"2026-12-31","valid_to_th":"31 ม.ค. 2569","source":1}]}
+        """
+        #expect(try CardPromoService.parse(json, cardId: cardId, month: month, sourceURIs: ["https://a"], readPages: [1]).rules.isEmpty)
     }
 }
