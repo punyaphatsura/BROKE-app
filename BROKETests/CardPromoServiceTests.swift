@@ -20,10 +20,10 @@ struct CardPromoServiceTests {
     @Test func parse_cashbackPromoWithCap() throws {
         let json = """
         {"statement_day": null, "point_value_thb": null, "rules": [
-          {"kind":"promo","spend_category":"dining","merchants":["  Grab ", "", "   "],
+          {"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"dining","merchants":["  Grab ", "", "   "],
            "reward_type":"cashback_percent","reward_value":10,"stacks_on_base":true,
            "min_spend_per_txn":null,"cap_group":"dining-cap","cap_thb":300,
-           "valid_from":null,"valid_to":null,"requires_registration":true,
+           "valid_from":null,"valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","requires_registration":true,
            "note_th":"ทดสอบ","source_url":"https://example.com"}]}
         """
         let f = try CardPromoService.parse(json, cardId: cardId, month: month)
@@ -48,7 +48,7 @@ struct CardPromoServiceTests {
 
     @Test func parse_capWithoutGroup_getsOwnGroup() throws {
         let json = """
-        {"rules":[{"kind":"promo","spend_category":"fuel","merchants":[],"reward_type":"points_per_thb","reward_value":2,"cap_thb":500}]}
+        {"rules":[{"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"fuel","merchants":[],"reward_type":"points_per_thb","reward_value":2,"cap_thb":500}]}
         """
         let f = try CardPromoService.parse(json, cardId: cardId, month: month)
         let r = f.rules[0]
@@ -74,9 +74,9 @@ struct CardPromoServiceTests {
         #expect(CardPromoService.validationIssue(f.rules[0]) == nil)
     }
 
-    @Test func parse_promoWithoutReward_isKeptAsInfo_endingWithTheMonth() throws {
+    @Test func parse_promoWithoutReward_isKeptAsInfo() throws {
         let json = """
-        {"rules":[{"kind":"promo","spend_category":"dining","merchants":["Sushiro"],"reward_type":null,"reward_value":null}]}
+        {"rules":[{"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"dining","merchants":["Sushiro"],"reward_type":null,"reward_value":null}]}
         """
         let f = try CardPromoService.parse(json, cardId: cardId, month: month)
         #expect(f.rules[0].kind == .info)
@@ -86,7 +86,7 @@ struct CardPromoServiceTests {
 
     @Test func parse_unknownCategory_mapsToOther_withIssue() throws {
         let json = """
-        {"rules":[{"kind":"promo","spend_category":"spaceship","reward_type":"cashback_percent","reward_value":5}]}
+        {"rules":[{"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"spaceship","reward_type":"cashback_percent","reward_value":5}]}
         """
         let f = try CardPromoService.parse(json, cardId: cardId, month: month)
         let r = f.rules[0]
@@ -98,7 +98,7 @@ struct CardPromoServiceTests {
 
     @Test func parse_datesAndStatementDay() throws {
         let json = """
-        {"statement_day": 25, "point_value_thb": 0.25, "rules":[{"kind":"promo","spend_category":"online","reward_type":"cashback_percent","reward_value":3,"valid_from":"2026-12-01","valid_to":"2026-12-31"}]}
+        {"statement_day": 25, "point_value_thb": 0.25, "rules":[{"kind":"promo","spend_category":"online","reward_type":"cashback_percent","reward_value":3,"valid_from":"2026-12-01","valid_to":"2026-12-31","valid_to_th":"31 ธันวาคม 2569"}]}
         """
         let f = try CardPromoService.parse(json, cardId: cardId, month: month)
         #expect(f.statementDay == 25)
@@ -113,7 +113,7 @@ struct CardPromoServiceTests {
 
     private func promo(type: String, value: String) throws -> CardRule {
         let json = """
-        {"rules":[{"kind":"promo","spend_category":"dining","reward_type":\(type),"reward_value":\(value)}]}
+        {"rules":[{"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"dining","reward_type":\(type),"reward_value":\(value)}]}
         """
         return try CardPromoService.parse(json, cardId: cardId, month: month).rules[0]
     }
@@ -212,7 +212,7 @@ struct CardPromoServiceTests {
     }
 
     @Test func parse_buddhistEraDate_convertedToCE() throws {
-        let json = "{\"rules\":[{\"kind\":\"promo\",\"spend_category\":\"dining\",\"reward_type\":\"cashback_percent\",\"reward_value\":5,\"valid_from\":\"2569-12-01\",\"valid_to\":\"2569-12-31\"}]}"
+        let json = "{\"rules\":[{\"kind\":\"promo\",\"spend_category\":\"dining\",\"reward_type\":\"cashback_percent\",\"reward_value\":5,\"valid_from\":\"2569-12-01\",\"valid_to\":\"2569-12-31\",\"valid_to_th\":\"31 ธ.ค. 69\"}]}"
         let r = try CardPromoService.parse(json, cardId: cardId, month: month).rules[0]
         #expect(r.validFrom == bangkokDate(2026, 12, 1))
         #expect(r.validTo == bangkokDate(2026, 12, 31))
@@ -227,7 +227,7 @@ struct CardPromoServiceTests {
     // MARK: - Final-review fixes
 
     @Test func parse_capGroupIds_uniquePerFetch() throws {
-        let json = "{\"rules\":[{\"kind\":\"promo\",\"spend_category\":\"online\",\"reward_type\":\"cashback_percent\",\"reward_value\":5,\"cap_group\":\"online_cap\",\"cap_thb\":300}]}"
+        let json = "{\"rules\":[{\"kind\":\"promo\",\"valid_to\":\"2026-12-31\",\"valid_to_th\":\"31 ธ.ค. 2569\",\"spend_category\":\"online\",\"reward_type\":\"cashback_percent\",\"reward_value\":5,\"cap_group\":\"online_cap\",\"cap_thb\":300}]}"
         let a = try CardPromoService.parse(json, cardId: cardId, month: month)
         let b = try CardPromoService.parse(json, cardId: cardId, month: month)
         #expect(a.capGroups[0].id != b.capGroups[0].id)
@@ -236,8 +236,8 @@ struct CardPromoServiceTests {
     @Test func parse_sharedGroupName_oneGroup_andNameOnlyRuleJoinsIt() throws {
         let json = """
         {"rules":[
-         {"kind":"promo","spend_category":"online","reward_type":"cashback_percent","reward_value":5,"cap_group":"g","cap_thb":300},
-         {"kind":"promo","spend_category":"dining","reward_type":"cashback_percent","reward_value":5,"cap_group":"g"}]}
+         {"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"online","reward_type":"cashback_percent","reward_value":5,"cap_group":"g","cap_thb":300},
+         {"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"dining","reward_type":"cashback_percent","reward_value":5,"cap_group":"g"}]}
         """
         let f = try CardPromoService.parse(json, cardId: cardId, month: month)
         #expect(f.capGroups.count == 1)
@@ -245,22 +245,22 @@ struct CardPromoServiceTests {
     }
 
     @Test func parse_groupNameWithoutCap_isUncapped() throws {
-        let json = "{\"rules\":[{\"kind\":\"promo\",\"spend_category\":\"online\",\"reward_type\":\"cashback_percent\",\"reward_value\":5,\"cap_group\":\"online_cap\"}]}"
+        let json = "{\"rules\":[{\"kind\":\"promo\",\"valid_to\":\"2026-12-31\",\"valid_to_th\":\"31 ธ.ค. 2569\",\"spend_category\":\"online\",\"reward_type\":\"cashback_percent\",\"reward_value\":5,\"cap_group\":\"online_cap\"}]}"
         let f = try CardPromoService.parse(json, cardId: cardId, month: month)
         #expect(f.rules[0].capGroupId == nil)
         #expect(f.capGroups.isEmpty)
     }
 
-    @Test func parse_promoWithoutValidTo_endsLastDayOfFetchMonth() throws {
+    @Test func parse_promoWithoutValidTo_isDropped_baseKept() throws {
         let json = "{\"rules\":[{\"kind\":\"promo\",\"spend_category\":\"dining\",\"reward_type\":\"cashback_percent\",\"reward_value\":5},{\"kind\":\"base\",\"spend_category\":\"other\",\"reward_type\":\"cashback_percent\",\"reward_value\":1}]}"
         let f = try CardPromoService.parse(json, cardId: cardId, month: bangkokDate(2026, 2, 10))
-        #expect(f.rules[0].validTo == bangkokDate(2026, 2, 28))
-        #expect(f.rules[1].validTo == nil)
+        #expect(f.rules.map(\.kind) == [.base])
+        #expect(f.rules[0].validTo == nil)
     }
 
     @Test func parse_nonPositiveNumbers_areNil() throws {
         let json = """
-        {"statement_day": 40, "point_value_thb": 0, "rules":[{"kind":"promo","spend_category":"dining","reward_type":"cashback_percent","reward_value":5,"min_spend_per_txn":0,"cap_group":"g","cap_thb":-5}]}
+        {"statement_day": 40, "point_value_thb": 0, "rules":[{"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"dining","reward_type":"cashback_percent","reward_value":5,"min_spend_per_txn":0,"cap_group":"g","cap_thb":-5}]}
         """
         let f = try CardPromoService.parse(json, cardId: cardId, month: month)
         #expect(f.statementDay == nil)
@@ -318,5 +318,53 @@ struct CardPromoServiceTests {
         #expect(conv.contains("\"title_th\""))
         #expect(conv.contains("\"registration_th\""))
         #expect(conv.contains("\"source\""))
+    }
+
+    // MARK: - Stated end dates and the detail summary
+
+    private func promoEnding(_ validTo: String?, stated: String?) throws -> [CardRule] {
+        let to = validTo.map { "\"\($0)\"" } ?? "null"
+        let th = stated.map { "\"\($0)\"" } ?? "null"
+        let json = """
+        {"rules":[{"kind":"promo","spend_category":"dining","merchants":["MK"],"reward_type":"cashback_percent","reward_value":31,
+          "valid_to":\(to),"valid_to_th":\(th)}]}
+        """
+        return try CardPromoService.parse(json, cardId: cardId, month: month).rules
+    }
+
+    @Test func parse_promoKept_onlyWhenItsEndDateIsStatedAsWritten() throws {
+        #expect(try promoEnding("2026-12-31", stated: "31 ธ.ค. 2569").count == 1)
+        #expect(try promoEnding("2026-12-31", stated: "ถึงวันที่ 31 ธันวาคม 2026").count == 1)
+        #expect(try promoEnding("2026-12-31", stated: "31 ธ.ค. 69").count == 1)
+        #expect(try promoEnding("2026-12-31", stated: "31/12/2569").count == 1)
+        // The old December campaign: the model moved it to this month, the text says January.
+        #expect(try promoEnding("2026-12-31", stated: "ตั้งแต่วันนี้ถึงวันที่ 31 มกราคม 2569").isEmpty)
+        #expect(try promoEnding("2026-12-31", stated: "31 ธ.ค.").isEmpty)
+        #expect(try promoEnding("2026-12-31", stated: "26 ธันวาคม").isEmpty)
+        #expect(try promoEnding("2026-12-31", stated: nil).isEmpty)
+        #expect(try promoEnding(nil, stated: "31 ธ.ค. 2569").isEmpty)
+    }
+
+    @Test func parse_infoWithoutDates_isKept() throws {
+        let json = #"{"rules":[{"kind":"info","spend_category":"other","note_th":"ฟรีค่าธรรมเนียมรายปี"}]}"#
+        #expect(try CardPromoService.parse(json, cardId: cardId, month: month).rules.count == 1)
+    }
+
+    @Test func parse_detailsLinkTheirSourceNumbers() throws {
+        let json = #"{"rules":[{"kind":"info","spend_category":"other","details_md":"**ได้อะไร**\n• เงินคืน **200 บาท** ต่อเดือน [1][2]\n• ร้านในโรงแรมไม่ร่วม [7]"}]}"#
+        let r = try CardPromoService.parse(json, cardId: cardId, month: month, sourceURIs: ["https://a.example/p", "https://b.example/q"]).rules[0]
+        #expect(r.details == "**ได้อะไร**\n• เงินคืน **200 บาท** ต่อเดือน [\\[1\\]](https://a.example/p)[\\[2\\]](https://b.example/q)\n• ร้านในโรงแรมไม่ร่วม")
+    }
+
+    @Test func linkSources_splitsAGroupedMarker() {
+        let md = CardPromoService.linkSources("ลงทะเบียนครั้งเดียว [2, 1]", ["https://a", "https://b"])
+        #expect(md == "ลงทะเบียนครั้งเดียว [\\[2\\]](https://b)[\\[1\\]](https://a)")
+    }
+
+    @Test func prompts_forbidGuessedDates_andAskForDetails() {
+        let conv = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F")
+        #expect(conv.contains("\"valid_to_th\""))
+        #expect(conv.contains("\"details_md\""))
+        #expect(conv.contains("never assume a year"))
     }
 }

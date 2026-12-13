@@ -144,6 +144,8 @@ struct CardRule: Identifiable, Codable, Equatable {
     var title: String?
     /// How to register, as the bank states it (SMS keyword and number, app, website).
     var registrationHow: String?
+    /// The full terms as Markdown: bold section lines, "• " items, and "[n]" links to the pages they came from.
+    var details: String?
     var sourceURL: String?
     var status: RuleStatus = .approved
 }

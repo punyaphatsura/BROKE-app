@@ -70,6 +70,51 @@ final class CardPromoService {
         return out
     }
 
+    private static let monthNames: [[String]] = [
+        ["มกราคม", "ม.ค.", "january"], ["กุมภาพันธ์", "ก.พ.", "february"], ["มีนาคม", "มี.ค.", "march"],
+        ["เมษายน", "เม.ย.", "april"], ["พฤษภาคม", "พ.ค.", "may"], ["มิถุนายน", "มิ.ย.", "june"],
+        ["กรกฎาคม", "ก.ค.", "july"], ["สิงหาคม", "ส.ค.", "august"], ["กันยายน", "ก.ย.", "september"],
+        ["ตุลาคม", "ต.ค.", "october"], ["พฤศจิกายน", "พ.ย.", "november"], ["ธันวาคม", "ธ.ค.", "december"],
+    ]
+
+    /// Whether `stated` (an end date as the bank wrote it) names the same month and year as `date`:
+    /// a month name or "dd/mm/", and the year in CE or BE, 4 digits or 2 right after the month name.
+    static func statedEnd(_ stated: String, matches date: Date) -> Bool {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = bangkok
+        let c = cal.dateComponents([.year, .month], from: date)
+        guard let ce = c.year, let m = c.month else { return false }
+        let text = stated.lowercased()
+        let names = monthNames[m - 1]
+        let numeric = "(?<!\\d)\\d{1,2}[/.-]0?\(m)[/.-]"
+        guard names.contains(where: text.contains) || text.range(of: numeric, options: .regularExpression) != nil else { return false }
+        let years = [ce, ce + 543]
+        if years.contains(where: { text.contains(String($0)) }) { return true }
+        let short = years.map { String(format: "%02d", $0 % 100) }.joined(separator: "|")
+        return names.contains { name in
+            text.range(of: NSRegularExpression.escapedPattern(for: name) + "\\s*(\(short))(?!\\d)", options: .regularExpression) != nil
+        }
+    }
+
+    /// Turns "[n]" or "[n, m]" source numbers into Markdown links to those pages; a number with no page is dropped.
+    static func linkSources(_ markdown: String, _ sourceURIs: [String]) -> String {
+        let pattern = try! NSRegularExpression(pattern: #"(\s*)\[(\d+(?:\s*,\s*\d+)*)\](?!\()"#)
+        let ns = markdown as NSString
+        var out = ""
+        var last = 0
+        for m in pattern.matches(in: markdown, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            let links = ns.substring(with: m.range(at: 2)).split(separator: ",").compactMap { part -> String? in
+                guard let n = Int(part.trimmingCharacters(in: .whitespaces)),
+                      sourceURIs.indices.contains(n - 1), !sourceURIs[n - 1].isEmpty else { return nil }
+                return "[\\[\(n)\\]](\(sourceURIs[n - 1]))"
+            }
+            if !links.isEmpty { out += ns.substring(with: m.range(at: 1)) + links.joined() }
+            last = m.range.location + m.range.length
+        }
+        return out + ns.substring(from: last)
+    }
+
     /// Grounding gives Google redirect links; follow each once to keep the bank's own page. A link that fails stays as given.
     static func resolve(_ uris: [String]) async -> [String] {
         await withTaskGroup(of: (Int, String).self) { group in
@@ -109,7 +154,8 @@ final class CardPromoService {
         if includeBase {
             q += " และอัตราเงินคืน/คะแนนสะสมปกติของบัตร มูลค่าคะแนนต่อบาท และเงื่อนไขเพดานเงินคืนหรือคะแนนต่อรอบสเตตเมนต์"
         }
-        q += " บอกชื่อโปร ร้านที่ร่วมรายการ เงื่อนไข เพดาน ยอดใช้จ่ายขั้นต่ำ วิธีลงทะเบียน (เช่น รหัส SMS และเบอร์ที่ส่ง หรือแอป) และวันที่โปรเริ่มและสิ้นสุด"
+        q += " ไม่เอาโปรที่หมดเขตไปแล้ว แต่ละโปรบอกให้ครบ: ชื่อโปร สิ่งที่ได้ของแต่ละร้าน ร้านที่ร่วมรายการ ยอดใช้จ่ายขั้นต่ำ เพดานต่อเดือนและตลอดโปร"
+            + " วิธีลงทะเบียน (เช่น รหัส SMS และเบอร์ที่ส่ง หรือแอป) ได้เงินคืนหรือคะแนนเมื่อไร ข้อยกเว้น และวันที่โปรเริ่มและสิ้นสุดพร้อมปี"
         return q
     }
 
@@ -118,6 +164,7 @@ final class CardPromoService {
         Convert the following search findings into JSON.
         Use only facts present in the findings; omit anything not stated. Write Thai characters directly, never \\u escapes.
         Return one rule for every promotion in the findings. Markers like [3] after a sentence number the web pages it came from.
+        Skip any promotion whose period ended before \(gregorianMonth(month)). Copy dates only as the findings state them: never assume a year, and never move a promotion into this month.
 
         \(prompt(searchName: searchName, includeBase: includeBase, month: month))
 
@@ -126,14 +173,19 @@ final class CardPromoService {
         """
     }
 
-    static func prompt(searchName: String, includeBase: Bool, month: Date) -> String {
+    /// "ธันวาคม 2026": the month with its Gregorian year.
+    private static func gregorianMonth(_ month: Date) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "th_TH")
         f.calendar = Calendar(identifier: .gregorian)
         f.timeZone = bangkok
         f.dateFormat = "MMMM yyyy"
+        return f.string(from: month)
+    }
+
+    static func prompt(searchName: String, includeBase: Bool, month: Date) -> String {
         var p = """
-        From the findings below, extract the credit card rules for the card "\(searchName)" valid during \(f.string(from: month)) in Thailand.
+        From the findings below, extract the credit card rules for the card "\(searchName)" valid during \(gregorianMonth(month)) in Thailand.
         Kinds:
         - "promo": a time-limited per-transaction cashback % or points rate, often for a merchant or category, with valid_from/valid_to if stated.
         - "base": the card's standing everyday earn rate.
@@ -148,10 +200,10 @@ final class CardPromoService {
         A fixed baht amount (a 100 baht discount, 200 baht cashback per month) is not a rate: set reward_type and reward_value to null and state the amount in note_th.
         Units: for cashback_percent, reward_value is a percent number (5 means 5%, not 0.05). For points_per_thb, reward_value is points per 1 THB spent, and points_program is the short name of the points paid (for example "The 1", "UOB", "PointX"); points_program is null for cashback.
 
-        For each rule: title_th is the promotion's own name as the bank titles it; registration_th is how to register exactly as stated (SMS keyword and number, app, website), null if none; note_th is one short summary line, then each key condition or exclusion on its own line starting with "• "; source is the marker number of the page the rule came from, null if unmarked.
+        For each rule: valid_to_th is the end date exactly as written in the findings, including its year, null if not stated; title_th is the promotion's own name as the bank titles it; registration_th is how to register exactly as stated (SMS keyword and number, app, website), null if none; note_th is one short summary line, then each key condition or exclusion on its own line starting with "• "; source is the marker number of the page the rule came from, null if unmarked; details_md is a thorough Thai summary of everything the findings say about this promotion, as Markdown: bold section lines such as **ได้อะไร**, **ร้านที่ร่วม**, **เงื่อนไข**, **ลงทะเบียน**, **ได้รับเมื่อไร**, **ข้อยกเว้น**, each followed by lines starting with "• ", with amounts and dates in **bold**, only sections the findings support, and the [n] markers kept after the facts they support.
 
         Return ONLY the JSON, with no markdown and no other text, in exactly this shape:
-        {"statement_day": int|null, "point_value_thb": number|null, "rules": [{"kind":"base|promo|info","spend_category":"dining|grocery|online|fuel|travel|transport|entertainment|departmentStore|overseas|other","merchants":[string],"reward_type":"cashback_percent|points_per_thb|null","reward_value":number|null,"points_program":string|null,"stacks_on_base":bool,"min_spend_per_txn":number|null,"cap_group":string|null,"cap_thb":number|null,"valid_from":"yyyy-MM-dd"|null,"valid_to":"yyyy-MM-dd"|null,"requires_registration":bool,"title_th":string|null,"registration_th":string|null,"note_th":string,"source":int|null}]}
+        {"statement_day": int|null, "point_value_thb": number|null, "rules": [{"kind":"base|promo|info","spend_category":"dining|grocery|online|fuel|travel|transport|entertainment|departmentStore|overseas|other","merchants":[string],"reward_type":"cashback_percent|points_per_thb|null","reward_value":number|null,"points_program":string|null,"stacks_on_base":bool,"min_spend_per_txn":number|null,"cap_group":string|null,"cap_thb":number|null,"valid_from":"yyyy-MM-dd"|null,"valid_to":"yyyy-MM-dd"|null,"valid_to_th":string|null,"requires_registration":bool,"title_th":string|null,"registration_th":string|null,"note_th":string,"details_md":string|null,"source":int|null}]}
         """
         return p
     }
@@ -180,6 +232,8 @@ final class CardPromoService {
         var requires_registration: Bool?
         var note_th: String?
         var title_th: String?
+        var valid_to_th: String?
+        var details_md: String?
         var registration_th: String?
         var source: Int?
         var source_url: String?
@@ -229,14 +283,6 @@ final class CardPromoService {
         // Unique per fetch so a new fetch can never overwrite or revive an older fetch's cap group.
         let token = UUID().uuidString
         var nameOnly: [(index: Int, gid: String)] = []
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = bangkok
-        let monthEnd: Date? = {
-            guard let days = cal.range(of: .day, in: .month, for: month) else { return nil }
-            var c = cal.dateComponents([.year, .month], from: month)
-            c.day = days.upperBound - 1
-            return cal.date(from: c)
-        }()
 
         for raw in payload.rules ?? [] {
             var rule = CardRule(
@@ -267,8 +313,11 @@ final class CardPromoService {
             rule.minSpendPerTxn = raw.min_spend_per_txn.flatMap { $0 > 0 ? $0 : nil }
             rule.validFrom = raw.valid_from.flatMap { Self.ceDate($0, df) }
             rule.validTo = raw.valid_to.flatMap { Self.ceDate($0, df) }
-            // A promo with no stated end never lingers: it ends with the fetch month.
-            if rule.kind == .promo && rule.validTo == nil { rule.validTo = monthEnd }
+            // A promo is kept only when its end date is stated, year included, and the text matches the date:
+            // the model has moved last year's campaign into this month before.
+            if rule.kind == .promo {
+                guard let to = rule.validTo, let stated = raw.valid_to_th, Self.statedEnd(stated, matches: to) else { continue }
+            }
             // A promo that states no rate (a fixed discount, a monthly spend target) is shown, not ranked.
             // One with a broken rate (0, or a type without a value) stays a promo and is dropped as before.
             if rule.kind == .promo && raw.reward_type == nil && raw.reward_value == nil { rule.kind = .info }
@@ -276,6 +325,7 @@ final class CardPromoService {
             rule.note = raw.note_th ?? ""
             rule.title = Self.nonBlank(raw.title_th)
             rule.registrationHow = Self.nonBlank(raw.registration_th)
+            rule.details = Self.nonBlank(raw.details_md).map { Self.linkSources($0, sourceURIs) }
             if let n = raw.source, sourceURIs.indices.contains(n - 1), !sourceURIs[n - 1].isEmpty {
                 rule.sourceURL = sourceURIs[n - 1]
             } else {

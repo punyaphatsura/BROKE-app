@@ -341,7 +341,17 @@ struct PromoDetailSheet: View {
                             }
                         }
                     }
-                    if !rule.note.isEmpty {
+                    // A blank line before each bold section line ("**ได้อะไร**"); item lines start with "• ".
+                    if let details = rule.details?.replacingOccurrences(of: "\n**", with: "\n\n**"),
+                       let styled = try? AttributedString(markdown: details, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+                        // Bold section lines and amounts, "[n]" links to the page each fact came from.
+                        Text(styled)
+                            .font(.jakarta(14))
+                            .foregroundStyle(theme.ink)
+                            .lineSpacing(4)
+                            .tint(theme.accentText)
+                            .textSelection(.enabled)
+                    } else if !rule.note.isEmpty {
                         Text(rule.note).font(.jakarta(14)).foregroundStyle(theme.muted)
                     }
                     if let source = rule.sourceURL.flatMap(URL.init(string:)) {

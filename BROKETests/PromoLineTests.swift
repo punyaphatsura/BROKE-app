@@ -112,7 +112,7 @@ struct PromoLineTests {
 
     @Test func parse_readsPointsProgram() throws {
         let json = """
-        {"rules":[{"kind":"promo","spend_category":"grocery","merchants":["Tops"],
+        {"rules":[{"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"grocery","merchants":["Tops"],
           "reward_type":"points_per_thb","reward_value":0.12,"points_program":"The 1"}]}
         """
         let f = try CardPromoService.parse(json, cardId: cardId, month: now)
