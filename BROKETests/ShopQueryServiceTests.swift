@@ -136,6 +136,32 @@ struct ShopQueryServiceTests {
         #expect(r.category == .fuel)
     }
 
+    @Test func parse_readsWhatTheShopIs_blankIsNil() throws {
+        #expect(try ShopQueryService.parse(#"{"merchant":"Kappo Yume","category":"dining","about":" Japanese omakase restaurant "}"#).about
+                == "Japanese omakase restaurant")
+        #expect(try ShopQueryService.parse(#"{"merchant":"X","category":"dining","about":" "}"#).about == nil)
+        #expect(try ShopQueryService.parse(#"{"merchant":"X","category":"dining","about":null}"#).about == nil)
+    }
+
+    @Test func ask_gemini_keepsWhatTheShopIs_throughThePromoNameAndACorrection() async throws {
+        let (svc, _, _) = makeService(reply: #"{"merchant":"Starbucks Reserve","category":"other","about":"coffee shop chain"}"#)
+        let m = try #require(try await svc.ask(text: "สตาร์บัค", rules: [promo(["Starbucks"])], now: now))
+        #expect(m.merchant == "Starbucks")
+        #expect(m.about == "coffee shop chain")
+        #expect(svc.correct(m, to: .grocery).about == "coffee shop chain")
+    }
+
+    @Test func memory_fromBeforeTheShopWasDescribed_stillLoads() throws {
+        let old = #"{"merchant":"MK","category":"dining","isGuess":true,"memoryKey":"mk"}"#
+        let m = try JSONDecoder().decode(ShopMatch.self, from: Data(old.utf8))
+        #expect(m.about == nil)
+    }
+
+    @Test func prompt_asksWhatTheShopIs_notWhereItIs() {
+        #expect(ShopQueryService.textPrompt("x").contains("\"about\""))
+        #expect(ShopQueryService.imagePrompt.contains("not where it is"))
+    }
+
     @Test func parse_emptyMerchant_throws() {
         #expect(throws: (any Error).self) { try ShopQueryService.parse(#"{"merchant":" ","category":"dining"}"#) }
     }
@@ -148,5 +174,31 @@ struct ShopQueryServiceTests {
         #expect(fixed.category == .dining)
         #expect(try await svc.ask(text: "เซเว่น", rules: [], now: now) == fixed)
         #expect(c.calls == 1)
+    }
+
+    @Test func forget_dropsRememberedAnswer_soNextAskGoesToGemini() async throws {
+        let (svc, _, c) = makeService(reply: #"{"merchant":"7-Eleven","category":"grocery"}"#)
+        let m = try #require(try await svc.ask(text: "เซเว่น", rules: [], now: now))
+        svc.forget(m)
+        _ = try await svc.ask(text: "เซเว่น", rules: [], now: now)
+        #expect(c.calls == 2)
+    }
+
+    // MARK: - Amount in the query
+
+    @Test func splitAmount_readsTheBillFromTheQuery() {
+        #expect(ShopQueryService.splitAmount("MK 1300") == ("MK", 1300))
+        #expect(ShopQueryService.splitAmount("MK 1,300 บาท") == ("MK", 1300))
+        #expect(ShopQueryService.splitAmount("MK 1300บาท") == ("MK", 1300))
+        #expect(ShopQueryService.splitAmount("1300฿ MK") == ("MK", 1300))
+        #expect(ShopQueryService.splitAmount("Tops ฿250") == ("Tops", 250))
+        #expect(ShopQueryService.splitAmount("ร้าน MK สยาม 1299.50") == ("ร้าน MK สยาม", 1299.5))
+    }
+
+    @Test func splitAmount_leavesShopNumbersAlone() {
+        #expect(ShopQueryService.splitAmount("7-Eleven") == ("7-Eleven", nil))
+        #expect(ShopQueryService.splitAmount("7 11") == ("7 11", nil))
+        #expect(ShopQueryService.splitAmount("Café 99") == ("Café 99", nil))
+        #expect(ShopQueryService.splitAmount("1300") == ("1300", nil))
     }
 }

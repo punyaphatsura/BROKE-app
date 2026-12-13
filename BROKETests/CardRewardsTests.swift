@@ -183,6 +183,19 @@ struct CardRewardsTests {
                                             exhausted: [], calendar: bangkok) == [promo])
     }
 
+    @Test func applicable_aPromoForSomeDays_onlyOnThoseDays() {
+        let c = card()
+        let base = rule(c, .base, .dining, cashback: 1)
+        var friday = rule(c, .promo, .dining, cashback: 5)
+        friday.weekdays = [6]
+        // 3 Dec 2026 is a Thursday, 4 Dec a Friday.
+        #expect(CardRewards.applicableRules(for: spend(c, 100, day(2026, 12, 3)), card: c, rules: [base, friday],
+                                            exhausted: [], calendar: bangkok) == [base])
+        #expect(CardRewards.applicableRules(for: spend(c, 100, day(2026, 12, 4)), card: c, rules: [base, friday],
+                                            exhausted: [], calendar: bangkok) == [friday])
+        #expect(CardRewards.isValid(friday, on: day(2026, 12, 3), calendar: bangkok))
+    }
+
     @Test func applicable_excludesPendingInfoOtherCardAndExhausted() {
         let c = card(), other = card()
         let pending = rule(c, .promo, .dining, cashback: 9, status: .hidden)

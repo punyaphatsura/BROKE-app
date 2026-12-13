@@ -16,6 +16,11 @@ struct CardsTabView: View {
     @State private var shop = ShopQueryService()
     @State private var query = ""
     @State private var match: ShopMatch?
+    /// Jev's answers for `match`; nil until they arrive.
+    @State private var answers: [String: Double]?
+    /// The last ask sent to Jev, for the debug view of it.
+    @State private var jevAsk: JevAsk?
+    @State private var isShowingJev = false
     @State private var isAsking = false
     @State private var askError: String?
     /// Bumped when the field is cleared, so a late shop answer is dropped.
@@ -26,18 +31,24 @@ struct CardsTabView: View {
     @State private var libraryItem: PhotosPickerItem?
     @State private var isCorrecting = false
     @State private var isAddingCard = false
+    @State private var isPinning = false
+    /// What the user will pay, optional: decides promos with a minimum spend.
+    @State private var amountText = ""
+    @FocusState private var isAmountFocused: Bool
 
     var body: some View {
         let now = Date()
         let sheet = CardSheetData(cardStore: cardStore, transactions: transactionStore.getAllTransactions(), now: now)
+        let current = currentPick(sheet, now: now)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 header
                 askBar
                 if let match {
                     ShopResultLine(match: match) { isCorrecting = true }
+                    amountField(current)
                 }
-                answer(sheet, now: now)
+                answer(current)
                 CardPromoListView()
             }
             .padding(.horizontal, 16)
@@ -75,8 +86,18 @@ struct CardsTabView: View {
                 }
             }
         }
+        // No bill typed and a minimum-spend promo hangs on it: ask for the amount.
+        .onChange(of: answers) { _, answers in
+            guard answers != nil, amount == nil else { return }
+            let sheet = CardSheetData(cardStore: cardStore, transactions: transactionStore.getAllTransactions(), now: .now)
+            if currentPick(sheet, now: .now)?.waitingOnAmount != nil { isAmountFocused = true }
+        }
         .sheet(isPresented: $isCorrecting) { categoryPicker }
-        .sheet(isPresented: $isAddingCard) { CardEditForm(card: CreditCard(name: "", searchName: ""), isNew: true) }
+        .sheet(isPresented: $isPinning) { pinPicker }
+        #if DEBUG
+        .sheet(isPresented: $isShowingJev) { if let jevAsk { JevLogSheet(ask: jevAsk) } }
+        #endif
+        .addCardFlow(isPresented: $isAddingCard)
     }
 
     // MARK: - Header
@@ -163,9 +184,61 @@ struct CardsTabView: View {
         }
     }
 
+    private var amount: Double? {
+        Double(amountText.replacingOccurrences(of: ",", with: "")).flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// Optional bill amount: promos with a minimum spend count only when it reaches them.
+    /// The ranking follows the amount as it is typed; "คำนวณ" closes the keyboard so the result shows.
+    private func amountField(_ pick: CardPicker.Pick?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("ยอดที่จะจ่าย").font(.jakarta(13.5)).foregroundStyle(theme.muted)
+                Spacer(minLength: 0)
+                TextField("ไม่ใส่ก็ได้", text: $amountText)
+                    .keyboardType(.decimalPad)
+                    .focused($isAmountFocused)
+                    .multilineTextAlignment(.trailing)
+                    .font(.jakarta(15, .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.ink)
+                    .frame(maxWidth: 140)
+                    .accessibilityLabel("ยอดที่จะจ่าย บาท")
+                Text("฿").font(.jakarta(15, .semibold)).foregroundStyle(theme.muted)
+                if isAmountFocused {
+                    Button { isAmountFocused = false } label: {
+                        Text("คำนวณ")
+                            .font(.jakarta(13.5, .semibold))
+                            .foregroundStyle(theme.onAccent)
+                            .padding(.horizontal, 14)
+                            .frame(height: 34)
+                            .background(Capsule().fill(theme.accent))
+                            .frame(height: 44)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, isAmountFocused ? 5 : 16)
+            .frame(height: 44)
+            .background(Capsule().fill(theme.core2))
+            .overlay(Capsule().strokeBorder(theme.ring, lineWidth: 1))
+            if amount == nil, let option = pick?.waitingOnAmount, let minimum = option.rule.minSpendPerTxn {
+                let reward = PromoLine.amount(option.rule).map { "\($0.value) " } ?? ""
+                Text("ใส่ยอดเพื่อเช็กโปร \(reward)ของ \(option.card.shortName) (ขั้นต่ำ \(CardFormat.baht(minimum)))")
+                    .font(.jakarta(12.5))
+                    .foregroundStyle(theme.warnFg)
+                    .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    /// A bill typed with the shop ("MK 1300") goes to the amount field; only the shop is looked up.
     private func askText() {
         guard !isAsking else { return }
-        let text = query
+        let (text, typed) = ShopQueryService.splitAmount(query)
+        if let typed { amountText = CardFormat.num(typed) }
         ask(generation: beginAsk()) { try await shop.ask(text: text, rules: cardStore.approvedRules) }
     }
 
@@ -180,13 +253,17 @@ struct CardsTabView: View {
         return askGeneration
     }
 
-    /// One ask at a time; the result is kept only if no field clear came in between.
+    /// One ask at a time: Gemini names the shop, then Jev judges which rules cover it.
+    /// Results are kept only if no field clear came in between.
     private func ask(generation: Int, _ work: @escaping () async throws -> ShopMatch?) {
         Task {
             do {
                 let found = try await work()
                 guard generation == askGeneration else { return }
                 match = found
+                answers = nil
+                jevAsk = nil
+                if let found { try await judge(found, generation: generation) }
             } catch {
                 guard generation == askGeneration else { return }
                 let message = error.localizedDescription
@@ -196,18 +273,39 @@ struct CardsTabView: View {
         }
     }
 
+    /// Asks Jev about every merchant and category rule for `shop`. No rules to ask about: no call.
+    private func judge(_ shop: ShopMatch, generation: Int) async throws {
+        let questions = CardPicker.questions(shop: shop, cards: cardStore.cards, rules: cardStore.rules, date: .now)
+        let state = CardPicker.state(shop)
+        let result = questions.isEmpty ? [:] : try await JevClient().nouls(state: state, questions: questions)
+        guard generation == askGeneration else { return }
+        answers = result
+        jevAsk = JevAsk(state: state, questions: questions, answers: result)
+    }
+
     /// Drops the shop result and any ask in flight.
     private func resetShop() {
         askGeneration += 1
         isAsking = false
+        amountText = ""
         match = nil
+        answers = nil
+        jevAsk = nil
         askError = nil
     }
 
     // MARK: - Answer
 
+    /// The card pick for the current shop, once Jev's answers are in.
+    private func currentPick(_ sheet: CardSheetData, now: Date) -> CardPicker.Pick? {
+        guard let match, let answers else { return nil }
+        return CardPicker.pick(shop: match, answers: answers, cards: cardStore.cards, rules: cardStore.rules,
+                               capGroups: cardStore.capGroups, usage: sheet.usage,
+                               pinnedCardId: cardStore.pinnedCard(for: match.merchant), amount: amount, date: now)
+    }
+
     @ViewBuilder
-    private func answer(_ sheet: CardSheetData, now: Date) -> some View {
+    private func answer(_ pick: CardPicker.Pick?) -> some View {
         if cardStore.cards.isEmpty {
             BezelCard {
                 VStack(alignment: .leading, spacing: 12) {
@@ -215,41 +313,35 @@ struct CardsTabView: View {
                     PillButton("เพิ่มบัตร", systemImage: "plus") { isAddingCard = true }
                 }
             }
-        } else if let match {
-            if let rec = recommendation(match, sheet, now: now),
-               let answer = CardAnswer.make(rec, usage: sheet.usage, capGroups: cardStore.capGroups) {
-                VStack(alignment: .leading, spacing: 4) {
-                    CardAnswerView(answer: answer)
-                    if answer.capText != nil {
-                        Text(sheet.asOfText).font(.jakarta(11.5)).foregroundStyle(theme.muted).padding(.horizontal, 12)
-                    }
-                    if answer.requiresRegistration {
-                        Text("ต้องลงทะเบียน").font(.jakarta(12.5, .semibold)).foregroundStyle(theme.warnFg)
-                            .padding(.horizontal, 12)
-                    }
-                }
+        } else if let match, let pick {
+            if let top = pick.top {
+                CardPickView(pick: pick, top: top, amount: amount, onPin: { isPinning = true }, onWrongShop: {
+                    shop.forget(match)
+                    query = ""
+                    resetShop()
+                })
             } else {
                 BezelCard {
-                    Text("ไม่มีบัตรที่ได้เงินคืนหมวดนี้").font(.jakarta(14)).foregroundStyle(theme.muted)
+                    Text("ไม่มีบัตรที่ใช้ได้ที่ร้านนี้").font(.jakarta(14)).foregroundStyle(theme.muted)
                 }
             }
+            #if DEBUG
+            if jevAsk != nil {
+                Button("ดูสิ่งที่ส่งให้ Jev") { isShowingJev = true }
+                    .font(.jakarta(13, .semibold)).foregroundStyle(theme.accentText)
+            }
+            #endif
         }
-    }
-
-    /// The best card for the asked shop's (category, merchant).
-    private func recommendation(_ match: ShopMatch, _ sheet: CardSheetData, now: Date) -> CardRewards.CategoryRecommendation? {
-        CardRewards.recommendation(id: "query", category: match.category,
-                                   merchants: [match.merchant], cards: sheet.cards,
-                                   rules: cardStore.rules, capGroups: cardStore.capGroups,
-                                   usage: sheet.usage, date: now)
     }
 
     private var categoryPicker: some View {
         NavigationStack {
-            List(CardAnswer.pillOrder) { cat in
+            List(SpendCategory.pickerOrder) { cat in
                 Button {
-                    if let match { self.match = shop.correct(match, to: cat) }
                     isCorrecting = false
+                    guard let match else { return }
+                    let fixed = shop.correct(match, to: cat)
+                    ask(generation: beginAsk()) { fixed }
                 } label: {
                     Label(cat.thaiName, systemImage: cat.icon)
                         .font(.jakarta(15))
@@ -260,6 +352,29 @@ struct CardsTabView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("ยกเลิก") { isCorrecting = false } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    /// "ใช้ใบอื่น แล้วจำไว้": the chosen card becomes the pick for this shop from now on.
+    private var pinPicker: some View {
+        NavigationStack {
+            List(cardStore.cards.filter(\.isActive)) { card in
+                Button {
+                    if let match { cardStore.pin(card.id, merchant: match.merchant) }
+                    isPinning = false
+                } label: {
+                    HStack(spacing: 12) {
+                        CardArtView(card: card, size: CGSize(width: 50, height: 32))
+                        Text(card.shortName).font(.jakarta(15)).foregroundStyle(theme.ink)
+                    }
+                }
+            }
+            .navigationTitle(match.map { "ใช้บัตรไหนที่ \($0.merchant)" } ?? "ใช้บัตรไหน")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("ยกเลิก") { isPinning = false } }
             }
         }
         .presentationDetents([.medium, .large])

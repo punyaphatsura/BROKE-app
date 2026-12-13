@@ -41,6 +41,11 @@ enum SpendCategory: String, Codable, CaseIterable, Identifiable {
         }
     }
 
+    /// Order of the "หมวดของร้านนี้" correction list.
+    static let pickerOrder: [SpendCategory] = [
+        .dining, .transport, .fuel, .online, .grocery, .departmentStore, .entertainment, .travel, .overseas, .other,
+    ]
+
     static func defaultFor(_ c: ExpenseCategory) -> SpendCategory {
         switch c {
         case .food: return .dining
@@ -62,6 +67,14 @@ struct CreditCard: Identifiable, Codable, Equatable {
     var statementDay: Int?
     var pointValueTHB: Double?
     var isActive: Bool = true
+    /// `CatalogCard.id` when the card was added from the bundled catalog; its art is downloaded on add.
+    var catalogId: Int?
+    /// The category the cardholder picked with the bank for a "หมวดที่เลือกไว้" reward (CardX Up2Me); nil when none.
+    var chosenCategory: SpendCategory?
+    /// The card's own page on the bank's site, as a promo fetch found it; read again on every fetch.
+    var pageURL: String?
+    /// The bank's page listing its current card promotions, as a promo fetch found it; read again on every fetch.
+    var promotionsPageURL: String?
 
     /// Trim, lowercase, collapse whitespace runs. Used for every label comparison.
     static func normalize(_ label: String) -> String {
@@ -101,6 +114,8 @@ struct CreditCard: Identifiable, Codable, Equatable {
 enum Reward: Codable, Equatable {
     case cashbackPercent(Double)
     case pointsPerTHB(Double)
+    /// Percent off the bill at the till.
+    case discountPercent(Double)
 }
 
 enum RuleKind: String, Codable { case base, promo, info }
@@ -125,12 +140,26 @@ struct CardRule: Identifiable, Codable, Equatable {
     /// Name of the points a points reward pays ("The 1", "UOB"); nil for cashback or when unknown.
     var pointsProgram: String?
     var stacksOnBase: Bool = false
+    /// A fixed amount off or back per bill (100 baht off from 1,500), for a rule with no rate: ranked as its share
+    /// of the bill when the amount is known.
+    var fixedTHB: Double?
     var minSpendPerTxn: Double?
     var capGroupId: String?
     var validFrom: Date?
     var validTo: Date?
+    /// Calendar weekdays the rule applies on (1 Sunday … 7 Saturday); nil on every day.
+    var weekdays: [Int]?
     var requiresRegistration: Bool = false
+    /// true: the reward is had by redeeming points (points for cashback credit), not earned by the spend.
+    /// nil on rules fetched before this was asked.
+    var redeemsPoints: Bool?
     var note: String = ""
+    /// The promo's own name, as the bank titles it.
+    var title: String?
+    /// How to register, as the bank states it (SMS keyword and number, app, website).
+    var registrationHow: String?
+    /// The full terms as Markdown: bold section lines, "• " items, and "[n]" links to the pages they came from.
+    var details: String?
     var sourceURL: String?
     var status: RuleStatus = .approved
 }
@@ -162,6 +191,10 @@ struct PromoFetch: Equatable {
     var pointValueTHB: Double?
     var sources: [PromoSource]
     var searchSuggestionsHTML: String?
+    /// The card's own page on the bank's site, when the model named one among the pages read in full.
+    var cardPage: String?
+    /// The bank's page listing its current card promotions, when the model named one among the pages read in full.
+    var promotionsPage: String?
     /// Rules whose `spend_category` was unknown and mapped to `.other`; the review screen flags them.
     var unknownCategoryRuleIds: Set<UUID> = []
     /// Rules whose `kind` was unknown and mapped to `.info`.

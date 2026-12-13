@@ -24,6 +24,21 @@ struct PromoLine: Equatable {
         return c
     }()
 
+    /// A gift promo on its card's row: what it is, and its minimum against the bill when there is one.
+    static func perk(_ rule: CardRule, amount: Double?) -> String {
+        let firstNote = rule.note.split(separator: "\n").first
+            .map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "^•\\s*", with: "", options: .regularExpression) }
+        var text = (rule.fixedTHB == nil ? "ของแถมที่ร้านนี้: " : "ส่วนลดที่ร้านนี้: ") + (rule.title ?? firstNote ?? "")
+        if let minimum = rule.minSpendPerTxn, minimum > 0 {
+            switch amount {
+            case nil: text += " · ขั้นต่ำ \(CardFormat.baht(minimum))"
+            case let paid? where paid < minimum: text += " · ขาดอีก \(CardFormat.baht(minimum - paid))"
+            default: text += " · ยอดนี้ได้สิทธิ์"
+            }
+        }
+        return text
+    }
+
     static func make(_ rule: CardRule, capGroups: [CapGroup], now: Date) -> PromoLine {
         var pieces: [String] = []
         var noteIsPlace = false
@@ -33,12 +48,16 @@ struct PromoLine: Equatable {
             if rule.merchants.count > 2 { pieces.append("และอีก \(rule.merchants.count - 2) ร้าน") }
         } else if rule.spendCategory == .other && rule.kind == .base {
             place = "ร้านอื่นทั้งหมด"
+        } else if rule.kind == .info || rule.reward == nil, let title = rule.title {
+            place = title
         } else if rule.spendCategory == .other && rule.kind == .info && !rule.note.isEmpty {
             place = rule.note
             noteIsPlace = true
         } else {
             place = rule.spendCategory.thaiName
         }
+        if rule.redeemsPoints == true { pieces.append("ต้องแลกคะแนน") }
+        if let weekdays = rule.weekdays { pieces.append(days(weekdays)) }
         if rule.stacksOnBase { pieces.append("บวกจากปกติ") }
         if let min = rule.minSpendPerTxn { pieces.append("ขั้นต่ำ \(CardFormat.baht(min))/ครั้ง") }
         if let id = rule.capGroupId, let cap = capGroups.first(where: { $0.id == id }) {
@@ -55,6 +74,15 @@ struct PromoLine: Equatable {
                          amount: amount(rule))
     }
 
+    /// "เฉพาะวันศุกร์" for one day; "เฉพาะวัน ส. อา." for several, Monday first.
+    static func days(_ weekdays: [Int]) -> String {
+        let names = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"]
+        let short = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."]
+        let valid = weekdays.filter { (1...7).contains($0) }
+        if valid.count == 1 { return "เฉพาะวัน" + names[valid[0] - 1] }
+        return "เฉพาะวัน " + valid.sorted { ($0 + 5) % 7 < ($1 + 5) % 7 }.map { short[$0 - 1] }.joined(separator: " ")
+    }
+
     /// The reward as the bank states it; nil for an info rule with no rate.
     static func amount(_ rule: CardRule) -> Amount? {
         switch rule.reward {
@@ -63,8 +91,10 @@ struct PromoLine: Equatable {
         case .pointsPerTHB(let v)?:
             let p = points(v)
             return Amount(value: p.value, per: [rule.pointsProgram, p.per].compactMap { $0 }.joined(separator: " "))
+        case .discountPercent(let v)?:
+            return Amount(value: "\(CardFormat.num(v))%", per: "ส่วนลด")
         case nil:
-            return nil
+            return rule.fixedTHB.map { Amount(value: CardFormat.baht($0), per: "ส่วนลด") }
         }
     }
 
@@ -84,6 +114,7 @@ struct PromoLine: Equatable {
         var parts: [String] = []
         switch base?.reward {
         case .cashbackPercent?: parts.append("เงินคืน")
+        case .discountPercent?: parts.append("ส่วนลด")
         case .pointsPerTHB?: parts.append(["สะสมแต้ม", base?.pointsProgram].compactMap { $0 }.joined(separator: " "))
         case nil: break
         }

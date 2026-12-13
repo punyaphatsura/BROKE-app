@@ -10,7 +10,8 @@ import Foundation
 @MainActor
 private final class Stub {
     var calls: [UUID: Int] = [:]
-    var includeBaseSeen: [UUID: Bool] = [:]
+    var everydaySeen: [UUID: Reward?] = [:]
+    var cardPagesSeen: [UUID: [String]] = [:]
     var mode: Mode = .empty
     var gate: CheckedContinuation<Void, Never>?
     var gateFirst = false
@@ -18,9 +19,11 @@ private final class Stub {
 
     var total: Int { calls.values.reduce(0, +) }
 
-    func fetch(_ card: CreditCard, _ includeBase: Bool, _ month: Date) async throws -> PromoFetch {
+    func fetch(_ card: CreditCard, _ month: Date, everyday: Reward? = nil,
+               cardPages: [String] = []) async throws -> PromoFetch {
         calls[card.id, default: 0] += 1
-        includeBaseSeen[card.id] = includeBase
+        everydaySeen[card.id] = everyday
+        cardPagesSeen[card.id] = cardPages
         if gateFirst {
             gateFirst = false
             await withCheckedContinuation { gate = $0 }
@@ -50,7 +53,7 @@ private let now = Date(timeIntervalSince1970: 1_800_000_000)
 private func make(disabled: Bool = false) -> (PromoRefresher, CardStore, Stub) {
     let store = CardStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
     let stub = Stub()
-    let refresher = PromoRefresher(cardStore: store, autoFetchDisabled: disabled, fetch: { try await stub.fetch($0, $1, $2) })
+    let refresher = PromoRefresher(cardStore: store, autoFetchDisabled: disabled, fetch: { try await stub.fetch($0.card, $0.month, everyday: $0.everyday, cardPages: $0.cardPages) })
     return (refresher, store, stub)
 }
 
@@ -141,7 +144,8 @@ struct PromoRefresherTests {
         let store = CardStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
         let id = store.cards[0].id
         var stampedDuringFetch: String?
-        let r = PromoRefresher(cardStore: store, autoFetchDisabled: false, fetch: { card, _, _ in
+        let r = PromoRefresher(cardStore: store, autoFetchDisabled: false, fetch: { request in
+            let card = request.card
             if card.id == id { stampedDuringFetch = store.attemptDays[id] }
             return emptyFetch(card.id)
         })
@@ -196,13 +200,44 @@ struct PromoRefresherTests {
         #expect(stub.calls.values.allSatisfy { $0 == 1 })
     }
 
-    @Test func includeBase_onlyWhenCardHasNoBase() async {
+    @Test func theStoredEverydayRateIsPassed() async {
         let (r, store, stub) = make()
         let a = store.cards[0].id
-        store.rules = [CardRule(cardId: a, kind: .base, spendCategory: .other, reward: .cashbackPercent(1))]
+        store.rules = [CardRule(cardId: a, kind: .base, spendCategory: .dining, reward: .cashbackPercent(2)),
+                       CardRule(cardId: a, kind: .base, spendCategory: .other, reward: .cashbackPercent(1))]
         await r.refreshAll(now: now)
-        #expect(stub.includeBaseSeen[a] == false)
-        #expect(stub.includeBaseSeen[store.cards[1].id] == true)
+        #expect(stub.everydaySeen[a] == .some(.cashbackPercent(1)))
+        #expect(stub.everydaySeen[store.cards[1].id] == .some(nil))
+    }
+
+    @Test func cardPages_areTheSourcesOfItsBaseRatesAndStandingBenefits() async {
+        let (r, store, stub) = make()
+        let a = store.cards[0].id
+        func sourced(_ kind: RuleKind, _ url: String, validTo: Date? = nil) -> CardRule {
+            var rule = CardRule(cardId: a, kind: kind, spendCategory: .other, reward: .cashbackPercent(1), validTo: validTo)
+            rule.sourceURL = url
+            return rule
+        }
+        store.rules = [sourced(.base, "https://www.uob.co.th/card"), sourced(.base, "https://www.uob.co.th/card"),
+                       sourced(.promo, "https://www.uob.co.th/campaign", validTo: Date(timeIntervalSince1970: 4_000_000_000)),
+                       sourced(.promo, "https://www.savcurv.com/card"),
+                       sourced(.promo, "https://www.uob.co.th/benefits"), sourced(.promo, "https://www.uob.co.th/third")]
+        await r.refreshAll(now: now)
+        #expect(stub.cardPagesSeen[a] == ["https://www.uob.co.th/card", "https://www.uob.co.th/benefits", "https://www.uob.co.th/third"])
+        #expect(stub.cardPagesSeen[store.cards[1].id] == [])
+    }
+
+    @Test func cardPages_startWithTheCardsOwnPage() {
+        var card = CreditCard(name: "A", searchName: "A")
+        card.pageURL = "https://www.cardx.co.th/card"
+        var rule = CardRule(cardId: card.id, kind: .base, spendCategory: .other, reward: .cashbackPercent(1))
+        rule.sourceURL = "https://www.cardx.co.th/benefits"
+        var copy = rule
+        copy.sourceURL = "https://www.cardx.co.th/card"
+        let third = { var r = rule; r.sourceURL = "https://www.cardx.co.th/third"; return r }()
+        #expect(PromoRefresher.cardPages(card, rules: [copy, rule, third]) == ["https://www.cardx.co.th/card", "https://www.cardx.co.th/benefits", "https://www.cardx.co.th/third"])
+        card.promotionsPageURL = "https://www.cardx.co.th/promotions"
+        #expect(PromoRefresher.cardPages(card, rules: [copy, rule, third]) == ["https://www.cardx.co.th/card", "https://www.cardx.co.th/promotions", "https://www.cardx.co.th/benefits"])
     }
 
     @Test func refreshCost_isActiveCardsTimesCost() {

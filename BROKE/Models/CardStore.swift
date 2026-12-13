@@ -18,6 +18,8 @@ final class CardStore: ObservableObject {
     @Published private(set) var fetchInfo: [UUID: CardFetchInfo] = [:]
     /// Day ("yyyy-MM-dd") a promo fetch was last attempted per card.
     @Published private(set) var attemptDays: [UUID: String] = [:]
+    /// Card the owner chose for a shop ("ใช้ใบอื่น แล้วจำไว้"), keyed by normalized merchant name.
+    @Published private(set) var pins: [String: UUID] = [:]
 
     private let defaults: UserDefaults
     private let cardsKey = "creditCards"
@@ -26,6 +28,7 @@ final class CardStore: ObservableObject {
     private let fetchInfoKey = "cardFetchInfo"
     private let attemptDaysKey = "cardPromoAttemptDays"
     private let legacyRefreshKey = "cardPromoLastRefreshMonth"
+    private let pinsKey = "cardPins"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -39,6 +42,7 @@ final class CardStore: ObservableObject {
         rules = (Self.load([CardRule].self, defaults, rulesKey) ?? []).filter { CardPromoService.validationIssue($0) == nil }
         capGroups = Self.load([CapGroup].self, defaults, capGroupsKey) ?? []
         attemptDays = Self.load([UUID: String].self, defaults, attemptDaysKey) ?? [:]
+        pins = Self.load([String: UUID].self, defaults, pinsKey) ?? [:]
         var needsSave = defaults.data(forKey: cardsKey) == nil
         if let info = Self.load([UUID: CardFetchInfo].self, defaults, fetchInfoKey) {
             fetchInfo = info
@@ -73,7 +77,15 @@ final class CardStore: ObservableObject {
         if let data = try? encoder.encode(capGroups) { defaults.set(data, forKey: capGroupsKey) }
         if let data = try? encoder.encode(fetchInfo) { defaults.set(data, forKey: fetchInfoKey) }
         if let data = try? encoder.encode(attemptDays) { defaults.set(data, forKey: attemptDaysKey) }
+        if let data = try? encoder.encode(pins) { defaults.set(data, forKey: pinsKey) }
     }
+
+    func pin(_ cardId: UUID, merchant: String) {
+        pins[CreditCard.normalize(merchant)] = cardId
+        save()
+    }
+
+    func pinnedCard(for merchant: String) -> UUID? { pins[CreditCard.normalize(merchant)] }
 
     /// Active cards only, unless `includeInactive` (CSV restore keeps a deactivated card's links).
     func card(forLabel label: String, includeInactive: Bool = false) -> CreditCard? {
@@ -106,6 +118,8 @@ final class CardStore: ObservableObject {
     var approvedRules: [CardRule] { rules.filter { $0.status == .approved } }
 
     /// Same card, kind, category, merchants (case-insensitive set) and validTo day as an approved or hidden rule.
+    /// The same benefit: same kind, category, shops and end date, and the same rate or the same name.
+    /// Two named benefits with different rates (a chosen-category bonus and a birthday bonus) are two.
     private func duplicates(of rule: CardRule, among pool: [CardRule], calendar: Calendar) -> [CardRule] {
         let merchants = Set(rule.merchants.map(CreditCard.normalize))
         return pool.filter { old in
@@ -113,6 +127,8 @@ final class CardStore: ObservableObject {
                 && old.spendCategory == rule.spendCategory
                 && Set(old.merchants.map(CreditCard.normalize)) == merchants
                 && Self.sameDay(old.validTo, rule.validTo, calendar)
+                && ((old.reward != nil && old.reward == rule.reward) || old.title == nil || rule.title == nil
+                    || CreditCard.normalize(old.title ?? "") == CreditCard.normalize(rule.title ?? ""))
         }
     }
 
@@ -134,15 +150,35 @@ final class CardStore: ObservableObject {
             return calendar.startOfDay(for: to) < today
         }
         // Duplicates are judged against stored rules plus what this fetch already added, keeping the first.
+        // A stored promo fetched again takes the new terms but keeps its id and the owner's hide choice.
         var added: [CardRule] = []
+        var replaced: [CardRule] = []
         var keptBaseIds = Set<UUID>()
         for var rule in fetch.rules where rule.cardId == cardId {
             if CardPromoService.validationIssue(rule,
                                                 unknownCategory: fetch.unknownCategoryRuleIds.contains(rule.id),
                                                 unknownKind: fetch.unknownKindRuleIds.contains(rule.id)) != nil { continue }
-            let dups = duplicates(of: rule, among: rules + added, calendar: calendar)
-            if !dups.isEmpty {
-                if rule.kind == .base { keptBaseIds.formUnion(dups.map(\.id)) }
+            if let kept = duplicates(of: rule, among: added + replaced, calendar: calendar).first {
+                // The same benefit twice in one fetch (one per spend tier, say): one rule, its details joined.
+                if let extra = rule.details, kept.details?.contains(extra) != true {
+                    let details = [kept.details, extra].compactMap { $0 }.joined(separator: "\n\n")
+                    if let i = added.firstIndex(where: { $0.id == kept.id }) { added[i].details = details }
+                    if let i = replaced.firstIndex(where: { $0.id == kept.id }) { replaced[i].details = details }
+                    if let i = rules.firstIndex(where: { $0.id == kept.id }) { rules[i].details = details }
+                }
+                continue
+            }
+            let dups = duplicates(of: rule, among: rules, calendar: calendar)
+            if rule.kind == .base, !dups.isEmpty {
+                // A stored base rate read again at the same rate stays; at another rate the new reading replaces it.
+                keptBaseIds.formUnion(dups.map(\.id))
+                if dups.contains(where: { $0.reward == rule.reward }) { continue }
+            }
+            if let old = dups.first, let i = rules.firstIndex(where: { $0.id == old.id }) {
+                rule.id = old.id
+                rule.status = old.status
+                rules[i] = rule
+                replaced.append(rule)
                 continue
             }
             rule.status = .approved
@@ -151,13 +187,24 @@ final class CardStore: ObservableObject {
         if added.contains(where: { $0.kind == .base }) {
             rules.removeAll { $0.cardId == cardId && $0.kind == .base && $0.status == .approved && !keptBaseIds.contains($0.id) }
         }
+        // A refresh replaces the card's campaigns: one not fetched again is gone. Standing benefits (no end date) stay,
+        // since a fetch often misses them, and so do hidden ones, keeping the owner's choice. A fetch with no campaign
+        // at all keeps them: it found nothing to replace them with.
+        if fetch.rules.contains(where: { $0.cardId == cardId && $0.kind != .base && $0.validTo != nil }) {
+            let fetched = Set((added + replaced).map(\.id))
+            rules.removeAll {
+                $0.cardId == cardId && $0.kind != .base && $0.validTo != nil && $0.status == .approved && !fetched.contains($0.id)
+            }
+        }
         rules.append(contentsOf: added)
-        for group in fetch.capGroups where group.cardId == cardId && added.contains(where: { $0.capGroupId == group.id }) {
+        for group in fetch.capGroups where group.cardId == cardId && (added + replaced).contains(where: { $0.capGroupId == group.id }) {
             if let i = capGroups.firstIndex(where: { $0.id == group.id }) { capGroups[i] = group } else { capGroups.append(group) }
         }
         if let i = cards.firstIndex(where: { $0.id == cardId }) {
             if cards[i].statementDay == nil, let day = fetch.statementDay { cards[i].statementDay = day }
             if cards[i].pointValueTHB == nil, let value = fetch.pointValueTHB { cards[i].pointValueTHB = value }
+            if let page = fetch.cardPage { cards[i].pageURL = page }
+            if let page = fetch.promotionsPage { cards[i].promotionsPageURL = page }
         }
         fetchInfo[cardId] = CardFetchInfo(month: month, sources: fetch.sources, searchSuggestionsHTML: fetch.searchSuggestionsHTML)
         save()

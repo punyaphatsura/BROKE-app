@@ -5,12 +5,27 @@
 
 import SwiftUI
 
+/// The card pager loops: three copies of the cards, starting in the middle, and a settled swipe outside
+/// the middle copy jumps to the same card in it. One card does not loop.
+enum CardLoop {
+    static func slots(count: Int) -> Int { count > 1 ? count * 3 : count }
+    static func start(count: Int) -> Int { count > 1 ? count : 0 }
+    static func card(at slot: Int, count: Int) -> Int { count > 0 ? slot % count : 0 }
+
+    /// The middle-copy slot showing the same card, or nil when `slot` is already there.
+    static func recentered(_ slot: Int, count: Int) -> Int? {
+        guard count > 1, !(count..<2 * count).contains(slot) else { return nil }
+        return count + slot % count
+    }
+}
+
 /// Swipe through the active cards; the selected card's promos show below, then inactive cards and "+ เพิ่มบัตร".
 struct CardPromoListView: View {
     @EnvironmentObject var cardStore: CardStore
     @EnvironmentObject var refresher: PromoRefresher
     @EnvironmentObject var theme: ThemeManager
-    @State private var selectedId: UUID?
+    /// The pager's slot; the card is `CardLoop.card(at:count:)`.
+    @State private var slot: Int?
     @State private var editing: CreditCard?
     @State private var isAdding = false
     @State private var detail: CardRule?
@@ -21,7 +36,7 @@ struct CardPromoListView: View {
         let now = Date()
         let active = cardStore.cards.filter(\.isActive)
         let inactive = cardStore.cards.filter { !$0.isActive }
-        let current = active.first { $0.id == selectedId } ?? active.first
+        let current = active.isEmpty ? nil : active[CardLoop.card(at: slot ?? 0, count: active.count)]
         VStack(spacing: 14) {
             if let current {
                 VStack(spacing: 12) {
@@ -47,7 +62,7 @@ struct CardPromoListView: View {
             .buttonStyle(PressableStyle())
         }
         .sheet(item: $editing) { CardEditForm(card: $0, isNew: false) }
-        .sheet(isPresented: $isAdding) { CardEditForm(card: CreditCard(name: "", searchName: ""), isNew: true) }
+        .addCardFlow(isPresented: $isAdding)
         .sheet(item: $detail) { PromoDetailSheet(rule: $0) }
     }
 
@@ -57,7 +72,8 @@ struct CardPromoListView: View {
         GeometryReader { geo in
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 14) {
-                    ForEach(cards) { card in
+                    ForEach(Array(0..<CardLoop.slots(count: cards.count)), id: \.self) { slot in
+                        let card = cards[CardLoop.card(at: slot, count: cards.count)]
                         Button { editing = card } label: { CardArtView(card: card, size: Self.artSize) }
                             .buttonStyle(PressableStyle())
                             .scrollTransition { content, phase in
@@ -69,8 +85,16 @@ struct CardPromoListView: View {
                 }
                 .scrollTargetLayout()
             }
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $selectedId)
+            .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
+            .scrollPosition(id: $slot)
+            .onScrollPhaseChange { _, phase in
+                guard phase == .idle, let s = slot, let middle = CardLoop.recentered(s, count: cards.count) else { return }
+                var jump = SwiftUI.Transaction()
+                jump.disablesAnimations = true
+                withTransaction(jump) { slot = middle }
+            }
+            .onAppear { if slot == nil { slot = CardLoop.start(count: cards.count) } }
+            .onChange(of: cards.count) { _, count in slot = CardLoop.start(count: count) }
             .contentMargins(.horizontal, max(0, (geo.size.width - Self.artSize.width) / 2), for: .scrollContent)
         }
         .frame(height: Self.artSize.height + 12)
@@ -270,7 +294,7 @@ struct CardPromoListView: View {
     }
 }
 
-/// A card's bundled art, or a plain navy card with its name when none is bundled.
+/// A card's bundled or downloaded art, or a plain navy card with its name when it has none.
 struct CardArtView: View {
     let card: CreditCard
     let size: CGSize
@@ -281,6 +305,8 @@ struct CardArtView: View {
         Group {
             if let asset = card.artAssetName {
                 Image(decorative: asset).resizable().scaledToFill()
+            } else if let art = CardArtStore.shared.image(for: card.id) {
+                Image(uiImage: art).resizable().scaledToFill().accessibilityHidden(true)
             } else {
                 LinearGradient(colors: [Color(hex: "1D2A55"), Color(hex: "0D1328")],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -301,7 +327,7 @@ struct CardArtView: View {
     }
 }
 
-/// Full detail of one promo: every merchant, every condition, the note, its source, and hide or show.
+/// Full detail of one promo: its name, every merchant, how to register, every condition, the note, its page, and hide or show.
 struct PromoDetailSheet: View {
     let rule: CardRule
     @EnvironmentObject var cardStore: CardStore
@@ -316,12 +342,18 @@ struct PromoDetailSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
                         if let card { Text(card.name).font(.jakarta(13)).foregroundStyle(theme.muted) }
-                        Text(rule.merchants.isEmpty ? line.place : rule.merchants.joined(separator: ", "))
+                        Text(rule.title ?? (rule.merchants.isEmpty ? line.place : rule.merchants.joined(separator: ", ")))
                             .font(.jakarta(20, .bold)).foregroundStyle(theme.ink)
                         if let amount = line.amount {
                             Text("\(amount.value) \(amount.per)")
                                 .font(.jakarta(17, .heavy)).foregroundStyle(theme.accentText)
                         }
+                    }
+                    if rule.title != nil && !rule.merchants.isEmpty {
+                        detailBlock("ร้านที่ร่วม", rule.merchants.joined(separator: ", "))
+                    }
+                    if let how = rule.registrationHow {
+                        detailBlock("วิธีลงทะเบียน", how)
                     }
                     let terms = conditions
                     if !terms.isEmpty {
@@ -333,11 +365,21 @@ struct PromoDetailSheet: View {
                             }
                         }
                     }
-                    if !rule.note.isEmpty {
+                    // A blank line before each bold section line ("**ได้อะไร**"); item lines start with "• ".
+                    if let details = rule.details?.replacingOccurrences(of: "\n**", with: "\n\n**"),
+                       let styled = try? AttributedString(markdown: details, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+                        // Bold section lines and amounts, "[n]" links to the page each fact came from.
+                        Text(styled)
+                            .font(.jakarta(14))
+                            .foregroundStyle(theme.ink)
+                            .lineSpacing(4)
+                            .tint(theme.accentText)
+                            .textSelection(.enabled)
+                    } else if !rule.note.isEmpty {
                         Text(rule.note).font(.jakarta(14)).foregroundStyle(theme.muted)
                     }
                     if let source = rule.sourceURL.flatMap(URL.init(string:)) {
-                        Link("ดูที่มาของโปรนี้", destination: source)
+                        Link("อ่านรายละเอียดเต็ม", destination: source)
                             .font(.jakarta(14, .semibold)).foregroundStyle(theme.accentText)
                     }
                     if rule.kind != .base {
@@ -361,15 +403,33 @@ struct PromoDetailSheet: View {
 
     private static let registration = "ต้องลงทะเบียนก่อนใช้"
 
+    /// A labelled block; the text can be selected, so an SMS code can be copied.
+    private func detailBlock(_ label: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.jakarta(12.5, .semibold)).foregroundStyle(theme.muted)
+            Text(text).font(.jakarta(14)).foregroundStyle(theme.ink).textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(theme.core2))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.ring, lineWidth: 1))
+    }
+
     private var conditions: [String] {
         var terms: [String] = []
         if rule.requiresRegistration { terms.append(Self.registration) }
+        if rule.redeemsPoints == true { terms.append("ต้องแลกคะแนนก่อนรับ") }
+        if let weekdays = rule.weekdays { terms.append(PromoLine.days(weekdays)) }
         if rule.stacksOnBase { terms.append("ได้เพิ่มจากอัตราปกติ") }
         if let min = rule.minSpendPerTxn { terms.append("ขั้นต่ำ \(CardFormat.baht(min)) ต่อครั้ง") }
         if let id = rule.capGroupId, let cap = cardStore.capGroups.first(where: { $0.id == id }) {
             terms.append("ได้สูงสุด \(CardFormat.baht(cap.rewardCapTHB)) ต่อรอบบัตร")
         }
-        if let to = rule.validTo { terms.append("ใช้ได้ถึง \(CardFormat.dayMonth(to))") }
+        switch (rule.validFrom, rule.validTo) {
+        case let (from?, to?): terms.append("ใช้ได้ \(CardFormat.dayMonth(from)) – \(CardFormat.dayMonth(to))")
+        case let (nil, to?): terms.append("ใช้ได้ถึง \(CardFormat.dayMonth(to))")
+        default: break
+        }
         return terms
     }
 }

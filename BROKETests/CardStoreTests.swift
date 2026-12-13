@@ -130,6 +130,18 @@ struct CardStoreTests {
         #expect(store.rules.contains { $0.id == newBase.id && $0.status == .approved })
     }
 
+    @Test func applyFetch_aBaseRateReadAgain_replacesAMisreadOne() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        var misread = rule(a, .base, .other)
+        misread.reward = .pointsPerTHB(3)
+        store.rules = [misread]
+        var read = rule(a, .base, .other)
+        read.reward = .pointsPerTHB(0.04)
+        store.applyFetch(fetch(a, [read]), month: "2026-12", now: now)
+        #expect(store.rules.map(\.reward) == [.pointsPerTHB(0.04)])
+    }
+
     @Test func applyFetch_storesCapGroupsOfAddedRules_andCardFields() {
         let (store, defaults, _) = makeStore()
         let a = store.cards[0].id
@@ -144,6 +156,22 @@ struct CardStoreTests {
         #expect(store.cards[0].statementDay == 25)
         #expect(store.cards[0].pointValueTHB == 0.25)
         #expect(CardStore(defaults: defaults).rules.count == 2)
+    }
+
+    @Test func applyFetch_keepsTheCardsOwnPage_untilAFetchFindsAnother() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        var found = fetch(a)
+        found.cardPage = "https://bank/card"
+        store.applyFetch(found, month: "2026-12", now: now)
+        store.applyFetch(fetch(a), month: "2026-12", now: now)
+        #expect(store.cards[0].pageURL == "https://bank/card")
+        found.cardPage = "https://bank/card-new"
+        found.promotionsPage = "https://bank/promotions"
+        store.applyFetch(found, month: "2026-12", now: now)
+        store.applyFetch(fetch(a), month: "2026-12", now: now)
+        #expect(store.cards[0].pageURL == "https://bank/card-new")
+        #expect(store.cards[0].promotionsPageURL == "https://bank/promotions")
     }
 
     @Test func applyFetch_replacesExistingGroupWithSameId() {
@@ -181,6 +209,98 @@ struct CardStoreTests {
         #expect(store.rules.map(\.id) == [first.id])
     }
 
+    @Test func applyFetch_differentRatesWithTheirOwnNames_areTwoBenefits() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        var chosen = rule(a, .promo, .other)
+        chosen.title = "เลือกหมวดรับคะแนน X3"
+        chosen.reward = .pointsPerTHB(0.12)
+        var birthday = rule(a, .promo, .other)
+        birthday.title = "โบนัสเดือนเกิด X5"
+        birthday.reward = .pointsPerTHB(0.2)
+        store.applyFetch(fetch(a, [chosen, birthday]), month: "2026-12", now: now)
+        #expect(store.rules.map(\.id) == [chosen.id, birthday.id])
+        var again = birthday
+        again.id = UUID()
+        store.applyFetch(fetch(a, [again]), month: "2026-12", now: now)
+        #expect(store.rules.map(\.id) == [chosen.id, birthday.id])
+    }
+
+    @Test func applyFetch_twoNamedBenefitsWithNoRate_areTwo() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        func info(_ title: String) -> CardRule {
+            var r = rule(a, .info, .other, validTo: tomorrow)
+            r.title = title
+            r.reward = nil
+            return r
+        }
+        let coupon = info("Mega Wonder รับ Starbucks e-Coupon"), installments = info("ผ่อน 0% นาน 4 เดือน")
+        store.applyFetch(fetch(a, [coupon, installments]), month: "2026-12", now: now)
+        #expect(store.rules.map(\.id) == [coupon.id, installments.id])
+    }
+
+    @Test func applyFetch_theSameBenefitTwiceInOneFetch_isOneRuleWithBothDetails() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        func tier(_ details: String) -> CardRule {
+            var r = rule(a, .info, .travel, merchants: ["การบินไทย"], validTo: tomorrow)
+            r.title = "ผ่อน 0% การบินไทย"
+            r.reward = nil
+            r.details = details
+            return r
+        }
+        let first = tier("• ยอด 20,000 บาท ผ่อน 4 เดือน")
+        store.applyFetch(fetch(a, [first, tier("• ยอด 50,000 บาท ผ่อน 6 เดือน"), tier("• ยอด 20,000 บาท ผ่อน 4 เดือน")]),
+                         month: "2026-12", now: now)
+        #expect(store.rules.map(\.id) == [first.id])
+        #expect(store.rules[0].details == "• ยอด 20,000 บาท ผ่อน 4 เดือน\n\n• ยอด 50,000 บาท ผ่อน 6 เดือน")
+    }
+
+    @Test func applyFetch_duplicateOfApproved_takesTheNewTerms() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        var existing = rule(a, .promo, .dining, merchants: ["MK"], validTo: tomorrow)
+        existing.note = "old"
+        store.rules = [existing]
+        var dup = rule(a, .promo, .dining, merchants: ["mk"], validTo: tomorrow)
+        dup.title = "MK Super Deal"
+        dup.details = "**ได้อะไร**\n• new"
+        dup.reward = .cashbackPercent(23)
+        store.applyFetch(fetch(a, [dup]), month: "2026-12", now: now)
+        #expect(store.rules.count == 1)
+        #expect(store.rules[0].id == existing.id)
+        #expect(store.rules[0].title == "MK Super Deal")
+        #expect(store.rules[0].details == "**ได้อะไร**\n• new")
+        #expect(store.rules[0].reward == .cashbackPercent(23))
+        #expect(store.rules[0].status == .approved)
+    }
+
+    @Test func applyFetch_duplicateOfHidden_takesNewTermsButStaysHidden() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let h = rule(a, .promo, .dining, merchants: ["Grab"], validTo: tomorrow, status: .hidden)
+        store.rules = [h]
+        var dup = rule(a, .promo, .dining, merchants: ["grab"], validTo: tomorrow)
+        dup.title = "Grab Deal"
+        store.applyFetch(fetch(a, [dup]), month: "2026-12", now: now)
+        #expect(store.rules.count == 1)
+        #expect(store.rules[0].id == h.id)
+        #expect(store.rules[0].title == "Grab Deal")
+        #expect(store.rules[0].status == .hidden)
+    }
+
+    @Test func applyFetch_replacedRuleKeepsItsNewCapGroup() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        store.rules = [rule(a, .promo, .dining, merchants: ["MK"], validTo: tomorrow)]
+        let dup = rule(a, .promo, .dining, merchants: ["MK"], validTo: tomorrow, cap: "g1")
+        let group = CapGroup(id: "g1", cardId: a, rewardCapTHB: 300)
+        store.applyFetch(fetch(a, [dup], groups: [group]), month: "2026-12", now: now)
+        #expect(store.rules[0].capGroupId == "g1")
+        #expect(store.capGroups.contains { $0.id == "g1" })
+    }
+
     @Test func applyFetch_duplicateOfHidden_staysHidden() {
         let (store, _, _) = makeStore()
         let a = store.cards[0].id
@@ -213,6 +333,33 @@ struct CardStoreTests {
         f.searchSuggestionsHTML = "<div/>"
         store.applyFetch(f, month: "2026-12", now: now)
         #expect(CardStore(defaults: defaults).fetchInfo[a] == CardFetchInfo(month: "2026-12", sources: sources, searchSuggestionsHTML: "<div/>"))
+    }
+
+    @Test func applyFetch_replacesTheCardsCampaigns_keepsStandingBenefitsAndHiddenOnes() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id, b = store.cards[1].id
+        let oldCampaign = rule(a, .promo, .dining, merchants: ["MK"], validTo: tomorrow)
+        let oldInfo = rule(a, .info, .travel, validTo: tomorrow)
+        let standing = rule(a, .promo, .other, validTo: nil)
+        let hidden = rule(a, .promo, .fuel, validTo: tomorrow, status: .hidden)
+        let base = rule(a, .base, .other)
+        let otherCard = rule(b, .promo, .dining, validTo: tomorrow)
+        var refetched = rule(a, .promo, .online, merchants: ["Grab"], validTo: tomorrow)
+        store.rules = [oldCampaign, oldInfo, standing, hidden, base, otherCard, refetched]
+        refetched.id = UUID()
+        let fresh = rule(a, .promo, .grocery, validTo: tomorrow)
+        store.applyFetch(fetch(a, [refetched, fresh]), month: "2026-12", now: now)
+        #expect(Set(store.rules.map(\.id)) == [standing.id, hidden.id, base.id, otherCard.id, store.rules.first { $0.merchants == ["Grab"] }!.id, fresh.id])
+        #expect(!store.rules.contains { $0.id == oldCampaign.id || $0.id == oldInfo.id })
+    }
+
+    @Test func applyFetch_withNoCampaignAtAll_keepsTheOldOnes() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let campaign = rule(a, .promo, .dining, validTo: tomorrow)
+        store.rules = [campaign]
+        store.applyFetch(fetch(a, [rule(a, .promo, .other, validTo: nil)]), month: "2026-12", now: now)
+        #expect(store.rules.contains { $0.id == campaign.id })
     }
 
     @Test func applyFetch_emptyFetch_stampsMonth_keepsValidRules() {
