@@ -157,4 +157,22 @@ struct ShopQueryServiceTests {
         _ = try await svc.ask(text: "เซเว่น", rules: [], now: now)
         #expect(c.calls == 2)
     }
+
+    // MARK: - Amount in the query
+
+    @Test func splitAmount_readsTheBillFromTheQuery() {
+        #expect(ShopQueryService.splitAmount("MK 1300") == ("MK", 1300))
+        #expect(ShopQueryService.splitAmount("MK 1,300 บาท") == ("MK", 1300))
+        #expect(ShopQueryService.splitAmount("MK 1300บาท") == ("MK", 1300))
+        #expect(ShopQueryService.splitAmount("1300฿ MK") == ("MK", 1300))
+        #expect(ShopQueryService.splitAmount("Tops ฿250") == ("Tops", 250))
+        #expect(ShopQueryService.splitAmount("ร้าน MK สยาม 1299.50") == ("ร้าน MK สยาม", 1299.5))
+    }
+
+    @Test func splitAmount_leavesShopNumbersAlone() {
+        #expect(ShopQueryService.splitAmount("7-Eleven") == ("7-Eleven", nil))
+        #expect(ShopQueryService.splitAmount("7 11") == ("7 11", nil))
+        #expect(ShopQueryService.splitAmount("Café 99") == ("Café 99", nil))
+        #expect(ShopQueryService.splitAmount("1300") == ("1300", nil))
+    }
 }

@@ -31,19 +31,21 @@ struct CardsTabView: View {
     @State private var isPinning = false
     /// What the user will pay, optional: decides promos with a minimum spend.
     @State private var amountText = ""
+    @FocusState private var isAmountFocused: Bool
 
     var body: some View {
         let now = Date()
         let sheet = CardSheetData(cardStore: cardStore, transactions: transactionStore.getAllTransactions(), now: now)
+        let current = currentPick(sheet, now: now)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 header
                 askBar
                 if let match {
                     ShopResultLine(match: match) { isCorrecting = true }
-                    amountField
+                    amountField(current)
                 }
-                answer(sheet, now: now)
+                answer(current)
                 CardPromoListView()
             }
             .padding(.horizontal, 16)
@@ -80,6 +82,12 @@ struct CardsTabView: View {
                     isAsking = false
                 }
             }
+        }
+        // No bill typed and a minimum-spend promo hangs on it: ask for the amount.
+        .onChange(of: answers) { _, answers in
+            guard answers != nil, amount == nil else { return }
+            let sheet = CardSheetData(cardStore: cardStore, transactions: transactionStore.getAllTransactions(), now: .now)
+            if currentPick(sheet, now: .now)?.waitingOnAmount != nil { isAmountFocused = true }
         }
         .sheet(isPresented: $isCorrecting) { categoryPicker }
         .sheet(isPresented: $isPinning) { pinPicker }
@@ -175,29 +183,56 @@ struct CardsTabView: View {
     }
 
     /// Optional bill amount: promos with a minimum spend count only when it reaches them.
-    private var amountField: some View {
-        HStack(spacing: 8) {
-            Text("ยอดที่จะจ่าย").font(.jakarta(13.5)).foregroundStyle(theme.muted)
-            Spacer(minLength: 0)
-            TextField("ไม่ใส่ก็ได้", text: $amountText)
-                .keyboardType(.decimalPad)
-                .multilineTextAlignment(.trailing)
-                .font(.jakarta(15, .semibold))
-                .monospacedDigit()
-                .foregroundStyle(theme.ink)
-                .frame(maxWidth: 140)
-                .accessibilityLabel("ยอดที่จะจ่าย บาท")
-            Text("฿").font(.jakarta(15, .semibold)).foregroundStyle(theme.muted)
+    /// The ranking follows the amount as it is typed; "คำนวณ" closes the keyboard so the result shows.
+    private func amountField(_ pick: CardPicker.Pick?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("ยอดที่จะจ่าย").font(.jakarta(13.5)).foregroundStyle(theme.muted)
+                Spacer(minLength: 0)
+                TextField("ไม่ใส่ก็ได้", text: $amountText)
+                    .keyboardType(.decimalPad)
+                    .focused($isAmountFocused)
+                    .multilineTextAlignment(.trailing)
+                    .font(.jakarta(15, .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.ink)
+                    .frame(maxWidth: 140)
+                    .accessibilityLabel("ยอดที่จะจ่าย บาท")
+                Text("฿").font(.jakarta(15, .semibold)).foregroundStyle(theme.muted)
+                if isAmountFocused {
+                    Button { isAmountFocused = false } label: {
+                        Text("คำนวณ")
+                            .font(.jakarta(13.5, .semibold))
+                            .foregroundStyle(theme.onAccent)
+                            .padding(.horizontal, 14)
+                            .frame(height: 34)
+                            .background(Capsule().fill(theme.accent))
+                            .frame(height: 44)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, isAmountFocused ? 5 : 16)
+            .frame(height: 44)
+            .background(Capsule().fill(theme.core2))
+            .overlay(Capsule().strokeBorder(theme.ring, lineWidth: 1))
+            if amount == nil, let option = pick?.waitingOnAmount, let minimum = option.rule.minSpendPerTxn {
+                let reward = PromoLine.amount(option.rule).map { "\($0.value) " } ?? ""
+                Text("ใส่ยอดเพื่อเช็กโปร \(reward)ของ \(option.card.shortName) (ขั้นต่ำ \(CardFormat.baht(minimum)))")
+                    .font(.jakarta(12.5))
+                    .foregroundStyle(theme.warnFg)
+                    .padding(.horizontal, 16)
+            }
         }
-        .padding(.horizontal, 16)
-        .frame(height: 44)
-        .background(Capsule().fill(theme.core2))
-        .overlay(Capsule().strokeBorder(theme.ring, lineWidth: 1))
     }
 
+    /// A bill typed with the shop ("MK 1300") goes to the amount field; only the shop is looked up.
     private func askText() {
         guard !isAsking else { return }
-        let text = query
+        let (text, typed) = ShopQueryService.splitAmount(query)
+        if let typed { amountText = CardFormat.num(typed) }
         ask(generation: beginAsk()) { try await shop.ask(text: text, rules: cardStore.approvedRules) }
     }
 
@@ -251,8 +286,16 @@ struct CardsTabView: View {
 
     // MARK: - Answer
 
+    /// The card pick for the current shop, once Jev's answers are in.
+    private func currentPick(_ sheet: CardSheetData, now: Date) -> CardPicker.Pick? {
+        guard let match, let answers else { return nil }
+        return CardPicker.pick(shop: match, answers: answers, cards: cardStore.cards, rules: cardStore.rules,
+                               capGroups: cardStore.capGroups, usage: sheet.usage,
+                               pinnedCardId: cardStore.pinnedCard(for: match.merchant), amount: amount, date: now)
+    }
+
     @ViewBuilder
-    private func answer(_ sheet: CardSheetData, now: Date) -> some View {
+    private func answer(_ pick: CardPicker.Pick?) -> some View {
         if cardStore.cards.isEmpty {
             BezelCard {
                 VStack(alignment: .leading, spacing: 12) {
@@ -260,10 +303,7 @@ struct CardsTabView: View {
                     PillButton("เพิ่มบัตร", systemImage: "plus") { isAddingCard = true }
                 }
             }
-        } else if let match, let answers {
-            let pick = CardPicker.pick(shop: match, answers: answers, cards: cardStore.cards, rules: cardStore.rules,
-                                       capGroups: cardStore.capGroups, usage: sheet.usage,
-                                       pinnedCardId: cardStore.pinnedCard(for: match.merchant), amount: amount, date: now)
+        } else if let match, let pick {
             if let top = pick.top {
                 CardPickView(pick: pick, top: top, amount: amount, onPin: { isPinning = true }, onWrongShop: {
                     shop.forget(match)

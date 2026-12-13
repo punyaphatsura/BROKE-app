@@ -271,6 +271,14 @@ struct CardPickerTests {
         #expect(p.others.map(\.rule) == [promo])
         #expect(p.others.first?.isSure == false)
     }
+
+    @Test func waitingOnAmount_isTheUnsureMinSpendPromo() {
+        let rules = minSpendTops
+        let answers = [CardPicker.merchantId(rules[2]): 0.98]
+        #expect(pick(rules, answers: answers).waitingOnAmount?.rule == rules[2])
+        #expect(pick(rules, answers: answers, amount: 1000).waitingOnAmount == nil)
+        #expect(pick(topsRules, answers: [CardPicker.merchantId(topsRules[2]): 0.98]).waitingOnAmount == nil)
+    }
 }
 
 @MainActor

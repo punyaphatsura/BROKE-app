@@ -50,6 +50,30 @@ final class ShopQueryService {
         return nil
     }
 
+    // MARK: - Amount in the query
+
+    private static let amountPattern = try! NSRegularExpression(
+        pattern: #"(?:^|\s)(฿\s?)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s?(บาท|฿|thb|baht|bht)?(?=\s|$)"#,
+        options: .caseInsensitive)
+
+    /// Splits "MK 1,300 บาท" into the shop and the bill. A number counts as the bill when it stands alone and has a
+    /// baht mark or at least 3 digits, so "7 11" and "Café 99" stay shop names; the last such number wins.
+    /// With nothing left for the shop, the query is kept whole.
+    static func splitAmount(_ query: String) -> (shop: String, amount: Double?) {
+        let ns = query as NSString
+        let found = amountPattern.matches(in: query, range: NSRange(location: 0, length: ns.length)).last { m in
+            let marked = m.range(at: 1).location != NSNotFound || m.range(at: 4).location != NSNotFound
+            return marked || ns.substring(with: m.range(at: 2)).filter(\.isNumber).count >= 3
+        }
+        guard let found else { return (query, nil) }
+        let number = ns.substring(with: found.range(at: 2)).replacingOccurrences(of: ",", with: "")
+            + (found.range(at: 3).location == NSNotFound ? "" : ns.substring(with: found.range(at: 3)))
+        let shop = ns.replacingCharacters(in: found.range, with: " ")
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !shop.isEmpty, let amount = Double(number), amount > 0 else { return (query, nil) }
+        return (shop, amount)
+    }
+
     // MARK: - Ask
 
     func ask(text: String, rules: [CardRule], now: Date = .now) async throws -> ShopMatch? {

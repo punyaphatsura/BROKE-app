@@ -32,6 +32,11 @@ enum CardPicker {
         /// One sure option per other card, best first, then the unsure options that would beat their card's sure one.
         let others: [Option]
         let isPinned: Bool
+
+        /// The best option left unsure by a minimum spend: the one a bill amount would settle.
+        var waitingOnAmount: Option? {
+            others.first { !$0.isSure && ($0.rule.minSpendPerTxn ?? 0) > 0 }
+        }
     }
 
     // MARK: - Questions
