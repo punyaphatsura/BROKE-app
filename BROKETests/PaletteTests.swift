@@ -50,7 +50,7 @@ struct PaletteTests {
     }
 
     @Test func expenseCategoryHexesAreUniqueAndExact() {
-        #expect(Set(ExpenseCategory.allCases.map(\.hex)).count == 18)
+        #expect(Set(ExpenseCategory.allCases.map(\.hex)).count == ExpenseCategory.allCases.count)
         #expect(ExpenseCategory.food.hex == "FF7A1A")
         #expect(ExpenseCategory.accommodation.hex == "0FA37F")
         #expect(ExpenseCategory.bills.hex == "F5B700")

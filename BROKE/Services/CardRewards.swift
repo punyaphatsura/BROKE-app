@@ -27,16 +27,25 @@ enum CardRewards {
     /// (e.g. 100 × 0.1 = 9.99999999999998) still count. A cap ≤ 0.005 is exhausted from the start.
     static func isExhausted(earned: Double, cap: Double) -> Bool { earned >= cap - 0.005 }
 
-    /// Every sub-transaction paid with a card. Date: `sub.date ?? parent.date`.
-    /// Category: `sub.spendCategory ?? .defaultFor(sub.categoryId)`. Merchant: `sub.note`.
+    /// Every card spend: each sub-item paid with a card, plus the part of a card-paid expense not split off.
+    /// Sub-item: date `sub.date ?? parent.date`, category `sub.spendCategory ?? .defaultFor(sub.categoryId)`,
+    /// merchant `sub.note`. Remainder: the parent's date, category and description.
     static func spends(from transactions: [Transaction]) -> [CardSpendItem] {
         transactions.flatMap { t in
-            (t.subTransactions ?? []).compactMap { sub in
+            let subs = t.subTransactions ?? []
+            var items = subs.compactMap { sub -> CardSpendItem? in
                 guard let cardId = sub.cardId else { return nil }
                 return CardSpendItem(cardId: cardId, amount: sub.amount,
                                      spendCategory: sub.spendCategory ?? .defaultFor(sub.categoryId),
                                      merchant: sub.note, date: sub.date ?? t.date)
             }
+            let rest = t.amount - subs.reduce(0) { $0 + $1.amount }
+            if t.type == .expense, let cardId = t.cardId, rest > 0.005 {
+                items.append(CardSpendItem(cardId: cardId, amount: rest,
+                                           spendCategory: t.spendCategory ?? .defaultFor(t.categoryId ?? .others),
+                                           merchant: t.description, date: t.date))
+            }
+            return items
         }
     }
 

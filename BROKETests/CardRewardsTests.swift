@@ -82,6 +82,25 @@ struct CardRewardsTests {
         #expect(CardRewards.spends(from: [t]).map(\.spendCategory) == [.dining])
     }
 
+    @Test func spends_transactionCard_countsTheUnsplitRest() {
+        let c = card()
+        var whole = Transaction(amount: 500, description: "Shopee", date: day(2026, 12, 3), type: .expense, source: .manual,
+                                categoryId: .shopping)
+        whole.payment = .card(c.id)
+        var split = Transaction(amount: 300, description: "Dinner", date: day(2026, 12, 4), type: .expense, source: .manual,
+                                categoryId: .food, subTransactions: [SubTransaction(amount: 200, categoryId: .food)])
+        split.payment = .card(c.id)
+        var fullySplit = split
+        fullySplit.amount = 200
+        var cash = whole
+        cash.payment = .cash
+
+        let items = CardRewards.spends(from: [whole, split, fullySplit, cash])
+        #expect(items.map(\.amount) == [500, 100])
+        #expect(items.map(\.spendCategory) == [.online, .dining])
+        #expect(items.map(\.merchant) == ["Shopee", "Dinner"])
+    }
+
     // MARK: capPeriod
 
     @Test func capPeriod_calendarMonth() {

@@ -106,6 +106,22 @@ struct FeedbackCenterTests {
         #expect(FeedbackCenter.savedEvent(for: big, monthExpenses: four + [big, tie]) == .saved(amount: 8500, note: "x"))
     }
 
+    @Test func bigSpendComparesOwnShareOnly() {
+        // ฿1000 bill with ฿900 lent: my share is ฿100, so a ฿400 expense is still the biggest
+        let split = Transaction(amount: 1000, description: "x", date: Date(), type: .expense, source: .manual,
+                                subTransactions: [SubTransaction(amount: 900, categoryId: .food, reimbursement: .loan)])
+        let four = [expense(100), expense(200), expense(300), expense(400)]
+        #expect(FeedbackCenter.savedEvent(for: split, monthExpenses: four + [split]) == .saved(amount: 1000, note: "x"))
+
+        let bigSplit = Transaction(amount: 9000, description: "x", date: Date(), type: .expense, source: .manual,
+                                   subTransactions: [SubTransaction(amount: 500, categoryId: .food, reimbursement: .claim)])
+        #expect(FeedbackCenter.savedEvent(for: bigSplit, monthExpenses: four + [bigSplit]) == .bigSpend(8500))
+
+        let allLent = Transaction(amount: 9000, description: "x", date: Date(), type: .expense, source: .manual,
+                                  subTransactions: [SubTransaction(amount: 9000, categoryId: .food, reimbursement: .loan)])
+        #expect(FeedbackCenter.savedEvent(for: allLent, monthExpenses: four + [allLent]) == .saved(amount: 9000, note: "x"))
+    }
+
     @Test func toastAutoHides() async {
         let f = FeedbackCenter(toastDuration: .milliseconds(50))
         f.react(.deleted, character: .penguin)

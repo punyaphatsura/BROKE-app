@@ -25,7 +25,7 @@ struct CSVExportServiceTests {
 
     @Test func header_includesAnnualAndSubTransactionsColumns() {
         let csv = CSVExportService().generateCSV(transactions: [])
-        #expect(csv == "Date,Time,Type,Category,Amount,Note,Sender,Receiver,Bank,RefID,Annual,SubTransactions,OneOff,Reimbursement,Reimbursed\n")
+        #expect(csv == "Date,Time,Type,Category,Amount,Note,Sender,Receiver,Bank,RefID,Annual,SubTransactions,OneOff,Reimbursement,Reimbursed,Payment,SpendCategory\n")
     }
 
     @Test func row_writesSubTransactionsInlineAndAnnualFlag() {
@@ -43,13 +43,13 @@ struct CSVExportServiceTests {
             isAnnual: true
         )
         let rows = CSVExportService().generateCSV(transactions: [t]).components(separatedBy: "\n")
-        #expect(rows[1] == "2026-01-05,12:30,Expense,Food,250.00,Lunch,-,-,-,-,Yes,Food|150.00|Noodles;Shopping|100.00|,No,-,No")
+        #expect(rows[1] == "2026-01-05,12:30,Expense,Food,250.00,Lunch,-,-,-,-,Yes,Food|150.00|Noodles;Shopping|100.00|,No,-,No,Transfer,-")
     }
 
     @Test func row_withoutSubTransactions_leavesColumnEmpty() {
         let t = Transaction(amount: 10, description: "x", date: makeDate(2026, 1, 5, 8, 0), type: .expense, source: .manual, categoryId: .others)
         let rows = CSVExportService().generateCSV(transactions: [t]).components(separatedBy: "\n")
-        #expect(rows[1].hasSuffix(",No,,No,-,No"))
+        #expect(rows[1].hasSuffix(",No,,No,-,No,Transfer,-"))
     }
 
     @Test func subNote_stripsDelimiterCharacters() {
@@ -63,7 +63,7 @@ struct CSVExportServiceTests {
             subTransactions: [SubTransaction(amount: 10, categoryId: .food, note: "a|b;c")]
         )
         let rows = CSVExportService().generateCSV(transactions: [t]).components(separatedBy: "\n")
-        #expect(rows[1].hasSuffix(",Food|10.00|a b c,No,-,No"))
+        #expect(rows[1].hasSuffix(",Food|10.00|a b c,No,-,No,Transfer,-"))
     }
 
     @Test func subWithDate_writesFourthPart() {
@@ -80,7 +80,7 @@ struct CSVExportServiceTests {
             ]
         )
         let rows = CSVExportService().generateCSV(transactions: [t]).components(separatedBy: "\n")
-        #expect(rows[1].hasSuffix(",Shopping|249.00|spotify|2026-09-30;Food|55.00|matcha,No,-,No"))
+        #expect(rows[1].hasSuffix(",Shopping|249.00|spotify|2026-09-30;Food|55.00|matcha,No,-,No,Transfer,-"))
     }
 }
 
@@ -262,6 +262,29 @@ struct CSVImportServiceTests {
         #expect(subs.map(\.isReimbursed) == [false, false, true])
         #expect(subs[1].date == nil)
         #expect(subs[2].date != nil)
+    }
+
+    @Test func roundTrip_preservesPayment() {
+        let cardId = UUID()
+        var cash = SubTransaction(amount: 40, categoryId: .food, note: "street")
+        cash.payment = .cash
+        let onCard = SubTransaction(amount: 60, categoryId: .food, note: "mall", cardId: cardId, spendCategory: .dining)
+        var byCard = Transaction(amount: 300, description: "Dinner", date: makeDate(2026, 12, 1, 19, 0), type: .expense,
+                                 source: .manual, categoryId: .food, subTransactions: [cash, onCard])
+        byCard.payment = .card(cardId)
+        byCard.spendCategory = .dining
+        var byCash = Transaction(amount: 20, description: "Coffee", date: makeDate(2026, 12, 2, 8, 0), type: .expense,
+                                 source: .manual, categoryId: .food)
+        byCash.payment = .cash
+        let byTransfer = Transaction(amount: 10, description: "Tip", date: makeDate(2026, 12, 3, 8, 0), type: .expense,
+                                     source: .manual, categoryId: .food)
+
+        let csv = CSVExportService().generateCSV(transactions: [byCard, byCash, byTransfer], cardName: { $0 == cardId ? "One" : nil })
+        #expect(csv.contains("Food|40.00|street||||Cash|;Food|60.00|mall||||One|dining"))
+        let parsed = service.parseBrokeCSV(content: csv, cardLookup: { $0 == "One" ? cardId : nil })
+        #expect(parsed.map(\.payment) == [.card(cardId), .cash, .transfer])
+        #expect(parsed[0].spendCategory == .dining)
+        #expect(parsed[0].subTransactions?.map(\.payment) == [.cash, .card(cardId)])
     }
 
     @Test func parseBroke_subDateBuddhistYear_convertsToGregorian() {

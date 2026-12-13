@@ -11,7 +11,7 @@ import SwiftUI
 class CSVExportService {
 
     func generateCSV(transactions: [Transaction], cardName: (UUID) -> String? = { _ in nil }) -> String {
-        var csvString = "Date,Time,Type,Category,Amount,Note,Sender,Receiver,Bank,RefID,Annual,SubTransactions,OneOff,Reimbursement,Reimbursed\n"
+        var csvString = "Date,Time,Type,Category,Amount,Note,Sender,Receiver,Bank,RefID,Annual,SubTransactions,OneOff,Reimbursement,Reimbursed,Payment,SpendCategory\n"
 
         // Fixed calendar/locale so the file re-imports correctly regardless of device settings
         let dateFormatter = DateFormatter()
@@ -58,8 +58,12 @@ class CSVExportService {
             let oneOff = transaction.isOneOff ? "Yes" : "No"
             let reimbursement = transaction.reimbursement?.rawValue ?? "-"
             let reimbursed = transaction.isReimbursed ? "Yes" : "No"
+            // "Transfer", "Cash" or the card's name; a card no longer in the wallet exports as "Transfer".
+            let cardLabel = transaction.cardId.flatMap(cardName)
+            let payment = cleanString(transaction.paidInCash ? "Cash" : cardLabel ?? "Transfer")
+            let spend = cardLabel == nil ? "-" : transaction.spendCategory?.rawValue ?? "-"
 
-            let line = "\(date),\(time),\(typeStr),\(categoryStr),\(amount),\(note),\(sender),\(receiver),\(bank),\(refId),\(annual),\(subs),\(oneOff),\(reimbursement),\(reimbursed)\n"
+            let line = "\(date),\(time),\(typeStr),\(categoryStr),\(amount),\(note),\(sender),\(receiver),\(bank),\(refId),\(annual),\(subs),\(oneOff),\(reimbursement),\(reimbursed),\(payment),\(spend)\n"
             csvString.append(line)
         }
 
@@ -69,8 +73,8 @@ class CSVExportService {
     /// Encodes sub-transactions as `Category|Amount|Note[|yyyy-MM-dd[|claim|Yes]];...` so a transaction stays on one row.
     /// The date part is only written when the sub-transaction has its own date or a reimbursement flag
     /// (then it may be empty); the reimbursement parts only when the item is flagged.
-    /// A sub-transaction with a card writes all 8 fields: `...|date|reimb|reimbFlag|cardName|spendCategory`,
-    /// with empty strings for absent earlier fields.
+    /// A sub-transaction paid by card or cash writes all 8 fields: `...|date|reimb|reimbFlag|cardName-or-Cash|spendCategory`,
+    /// with empty strings for absent earlier fields. Transfer (the default) writes no payment field.
     /// `|` and `;` inside a note or card name are replaced with spaces since they act as delimiters.
     private func encodeSubTransactions(_ subs: [SubTransaction]?, dateFormatter: DateFormatter, cardName: (UUID) -> String?) -> String {
         guard let subs = subs, !subs.isEmpty else { return "" }
@@ -83,10 +87,12 @@ class CSVExportService {
             let note = sanitize(sub.note)
             let base = "\(sub.categoryId.displayName)|\(String(format: "%.2f", sub.amount))|\(note)"
             let date = sub.date.map(dateFormatter.string(from:)) ?? ""
-            if let cardId = sub.cardId, let name = cardName(cardId) {
+            let cardLabel = sub.cardId.flatMap(cardName)
+            if let payment = sub.paidInCash ? "Cash" : cardLabel.map(sanitize) {
                 let kind = sub.reimbursement?.rawValue ?? ""
                 let flag = sub.reimbursement == nil ? "" : (sub.isReimbursed ? "Yes" : "No")
-                return "\(base)|\(date)|\(kind)|\(flag)|\(sanitize(name))|\(sub.spendCategory?.rawValue ?? "")"
+                let spend = cardLabel == nil ? "" : sub.spendCategory?.rawValue ?? ""
+                return "\(base)|\(date)|\(kind)|\(flag)|\(payment)|\(spend)"
             }
             if let kind = sub.reimbursement {
                 return "\(base)|\(date)|\(kind.rawValue)|\(sub.isReimbursed ? "Yes" : "No")"
