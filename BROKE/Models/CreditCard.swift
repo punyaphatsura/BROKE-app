@@ -73,6 +73,8 @@ struct CreditCard: Identifiable, Codable, Equatable {
     var chosenCategory: SpendCategory?
     /// The card's own page on the bank's site, as a promo fetch found it; read again on every fetch.
     var pageURL: String?
+    /// The bank's page listing its current card promotions, as a promo fetch found it; read again on every fetch.
+    var promotionsPageURL: String?
 
     /// Trim, lowercase, collapse whitespace runs. Used for every label comparison.
     static func normalize(_ label: String) -> String {
@@ -188,6 +190,8 @@ struct PromoFetch: Equatable {
     var searchSuggestionsHTML: String?
     /// The card's own page on the bank's site, when the model named one among the pages read in full.
     var cardPage: String?
+    /// The bank's page listing its current card promotions, when the model named one among the pages read in full.
+    var promotionsPage: String?
     /// Rules whose `spend_category` was unknown and mapped to `.other`; the review screen flags them.
     var unknownCategoryRuleIds: Set<UUID> = []
     /// Rules whose `kind` was unknown and mapped to `.info`.

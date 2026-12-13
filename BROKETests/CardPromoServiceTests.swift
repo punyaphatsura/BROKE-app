@@ -253,6 +253,7 @@ struct CardPromoServiceTests {
         #expect(p.contains("\"สูงสุด X5\" is times_base 5, never points"))
         #expect(p.contains("merchants holds shop or brand names only"))
         #expect(p.contains("\"card_page\": int|null"))
+        #expect(p.contains("\"promotions_page\": int|null"))
         #expect(p.contains("15 for 15%"))
         #expect(p.contains("is points 3, per_thb 25"))
     }
@@ -514,6 +515,11 @@ struct CardPromoServiceTests {
         #expect(try page(#"{"card_page":2,"rules":[]}"#, read: [1]) == nil)
         #expect(try page(#"{"card_page":3,"rules":[]}"#, read: [3]) == nil)
         #expect(try page(#"{"rules":[]}"#, read: [2]) == nil)
+        let promotions = try CardPromoService.parse(#"{"card_page":1,"promotions_page":2,"rules":[]}"#, cardId: cardId, month: month,
+                                                    sourceURIs: uris, readPages: [1, 2]).promotionsPage
+        #expect(promotions == "https://www.cardx.co.th/credit-card/up2me")
+        #expect(try CardPromoService.parse(#"{"promotions_page":1,"rules":[]}"#, cardId: cardId, month: month,
+                                           sourceURIs: uris, readPages: [1]).promotionsPage == nil)
     }
 
     @Test func issuerPage_isOnACardIssuersOwnSite() {
@@ -532,9 +538,10 @@ struct CardPromoServiceTests {
     @Test func conversionPrompt_namesTheCardsOwnPages_onlyWhenRead() {
         let with = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F",
                                                      pages: "[4] https://bank\nCARD", cardPages: [4])
-        #expect(with.contains("The card's own pages on the bank's site, read on every fetch: [4]."))
+        #expect(with.contains("The bank's own pages for this card, read on every fetch: [4]."))
+        #expect(with.contains("the current promotions this card can use that they list"))
         let none = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F", pages: "[1] x")
-        #expect(!none.contains("The card's own pages"))
+        #expect(!none.contains("read on every fetch"))
     }
 
     @Test func conversionPrompt_includesPages_onlyWhenGiven() {

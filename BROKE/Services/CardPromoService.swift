@@ -253,7 +253,7 @@ final class CardPromoService {
         return q
     }
 
-    /// `cardPages` are the numbers of the card's own pages among `pages`.
+    /// `cardPages` are the numbers of the bank's own pages for the card among `pages` (its page, the promotions page).
     static func conversionPrompt(searchName: String, includeBase: Bool, month: Date, findings: String, pages: String = "",
                                  cardPages: [Int] = []) -> String {
         var p = """
@@ -274,9 +274,9 @@ final class CardPromoService {
             Pages: the text of the web pages behind the markers, numbered the same. Use them to complete the promotions in the findings: every named participating shop, caps, minimum spend, registration and exclusions. Also return current promotions the pages state that the findings missed. A promotion with no stated end date (a standing card benefit) may come only from the bank's own page, never from an article, news or comparison site, and its source is that page's number. Mark facts taken from a page with its number.
             """
             if !cardPages.isEmpty {
-                p += "\nThe card's own pages on the bank's site, read on every fetch: \(cardPages.map { "[\($0)]" }.joined(separator: ", "))."
+                p += "\nThe bank's own pages for this card, read on every fetch: \(cardPages.map { "[\($0)]" }.joined(separator: ", "))."
                     + " Return the standing benefits they state (bonus rates on a category the cardholder picks, birthday bonuses,"
-                    + " standing cashback at named shops) even when the findings miss them."
+                    + " standing cashback at named shops) and the current promotions this card can use that they list, even when the findings miss them."
             }
             p += """
 
@@ -326,12 +326,13 @@ final class CardPromoService {
         whole_category, for a rule with no named shops, is true when it applies at every shop in its category, to all spending, or in a category the cardholder picks; false when it applies only at participating shops or platforms the sources do not list.
         Caps: copy each cap as stated. cap_reward_thb is the most reward in baht in one cap period; cap_spend_thb is the most spend counted, in baht. Leave a cap stated in points null. Rules that share one cap share one cap_group name. When each shop has the cap on its own (per shop, per merchant), set cap_per_shop to true and give one shop's cap. State the cap and its period in details_md.
         card_page is the marker number of the card's own page on the issuing bank's site (its product or benefits page), from the pages given in full; null when none of them is. A review or comparison site is never the card's own page.
+        promotions_page is the marker number of the bank's page listing its current credit card promotions, on the bank's site, from the pages given in full; null when none of them is.
         One benefit is one rule: when several pages state the same benefit (the card's benefits page and a campaign page), return it once, with the campaign's dates when they are stated. A bonus with its own condition, such as a birthday-month rate, is a rule of its own.
 
         For each rule: valid_to_th is the end date exactly as written in the findings, including its year, null if not stated; title_th is the promotion's own name as the bank titles it; registration_th is how to register exactly as stated (SMS keyword and number, app, website), null if none; note_th is one short summary line, then each key condition or exclusion on its own line starting with "• "; source is the marker number of the page the rule came from, null if unmarked; details_md is a thorough Thai summary of everything the findings say about this promotion, as Markdown: bold section lines such as **ได้อะไร**, **ร้านที่ร่วม**, **เงื่อนไข**, **ลงทะเบียน**, **ได้รับเมื่อไร**, **ข้อยกเว้น**, each followed by lines starting with "• ", with amounts and dates in **bold**, only sections the findings support, and the [n] markers kept after the facts they support.
 
         Return ONLY the JSON, with no markdown and no other text, in exactly this shape:
-        {"statement_day": int|null, "point_value_thb": number|null, "card_page": int|null, "rules": [{"kind":"base|promo|info","spend_category":"dining|grocery|online|fuel|travel|transport|entertainment|departmentStore|overseas|other","merchants":[string],"discount_percent":number|null,"cashback_percent":number|null,"points":number|null,"per_thb":number|null,"times_base":number|null,"fixed_thb":number|null,"points_program":string|null,"redeems_points":bool,"new_cardholder_offer":bool,"days":[string]|null,"whole_category":bool,"stacks_on_base":bool,"min_spend_per_txn":number|null,"cap_group":string|null,"cap_reward_thb":number|null,"cap_spend_thb":number|null,"cap_per_shop":bool,"valid_from":"yyyy-MM-dd"|null,"valid_to":"yyyy-MM-dd"|null,"valid_to_th":string|null,"requires_registration":bool,"title_th":string|null,"registration_th":string|null,"note_th":string,"details_md":string|null,"source":int|null}]}
+        {"statement_day": int|null, "point_value_thb": number|null, "card_page": int|null, "promotions_page": int|null, "rules": [{"kind":"base|promo|info","spend_category":"dining|grocery|online|fuel|travel|transport|entertainment|departmentStore|overseas|other","merchants":[string],"discount_percent":number|null,"cashback_percent":number|null,"points":number|null,"per_thb":number|null,"times_base":number|null,"fixed_thb":number|null,"points_program":string|null,"redeems_points":bool,"new_cardholder_offer":bool,"days":[string]|null,"whole_category":bool,"stacks_on_base":bool,"min_spend_per_txn":number|null,"cap_group":string|null,"cap_reward_thb":number|null,"cap_spend_thb":number|null,"cap_per_shop":bool,"valid_from":"yyyy-MM-dd"|null,"valid_to":"yyyy-MM-dd"|null,"valid_to_th":string|null,"requires_registration":bool,"title_th":string|null,"registration_th":string|null,"note_th":string,"details_md":string|null,"source":int|null}]}
         """
         return p
     }
@@ -342,6 +343,7 @@ final class CardPromoService {
         var statement_day: Int?
         var point_value_thb: Double?
         var card_page: Int?
+        var promotions_page: Int?
         var rules: [RawRule]?
     }
 
@@ -397,6 +399,12 @@ final class CardPromoService {
         "krungsri.com", "krungsricard.com", "cimbthai.com", "uob.co.th", "tisco.co.th", "lhbank.co.th", "kkpfg.com",
         "thanachartbank.co.th", "cardx.co.th", "aeon.co.th", "citibank.co.th", "icbcthai.com", "baac.or.th",
     ]
+
+    /// The page marker `n` names, when that page was read in full and is on a card issuer's site.
+    private static func issuerPage(_ n: Int?, sourceURIs: [String], readPages: Set<Int>) -> String? {
+        guard let n, readPages.contains(n), sourceURIs.indices.contains(n - 1), isIssuerPage(sourceURIs[n - 1]) else { return nil }
+        return sourceURIs[n - 1]
+    }
 
     static func isIssuerPage(_ uri: String) -> Bool {
         guard let host = URL(string: uri)?.host?.lowercased() else { return false }
@@ -576,9 +584,8 @@ final class CardPromoService {
             pointValueTHB: payload.point_value_thb.flatMap { $0 > 0 ? $0 : nil },
             sources: [],
             searchSuggestionsHTML: nil,
-            cardPage: payload.card_page.flatMap { n in
-                readPages.contains(n) && sourceURIs.indices.contains(n - 1) && isIssuerPage(sourceURIs[n - 1]) ? sourceURIs[n - 1] : nil
-            },
+            cardPage: issuerPage(payload.card_page, sourceURIs: sourceURIs, readPages: readPages),
+            promotionsPage: issuerPage(payload.promotions_page, sourceURIs: sourceURIs, readPages: readPages),
             unknownCategoryRuleIds: unknown,
             unknownKindRuleIds: unknownKinds
         )

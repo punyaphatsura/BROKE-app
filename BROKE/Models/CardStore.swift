@@ -118,6 +118,8 @@ final class CardStore: ObservableObject {
     var approvedRules: [CardRule] { rules.filter { $0.status == .approved } }
 
     /// Same card, kind, category, merchants (case-insensitive set) and validTo day as an approved or hidden rule.
+    /// The same benefit: same kind, category, shops and end date, and the same rate or the same name.
+    /// Two named benefits with different rates (a chosen-category bonus and a birthday bonus) are two.
     private func duplicates(of rule: CardRule, among pool: [CardRule], calendar: Calendar) -> [CardRule] {
         let merchants = Set(rule.merchants.map(CreditCard.normalize))
         return pool.filter { old in
@@ -125,6 +127,8 @@ final class CardStore: ObservableObject {
                 && old.spendCategory == rule.spendCategory
                 && Set(old.merchants.map(CreditCard.normalize)) == merchants
                 && Self.sameDay(old.validTo, rule.validTo, calendar)
+                && (old.reward == rule.reward || old.title == nil || rule.title == nil
+                    || CreditCard.normalize(old.title ?? "") == CreditCard.normalize(rule.title ?? ""))
         }
     }
 
@@ -154,7 +158,16 @@ final class CardStore: ObservableObject {
             if CardPromoService.validationIssue(rule,
                                                 unknownCategory: fetch.unknownCategoryRuleIds.contains(rule.id),
                                                 unknownKind: fetch.unknownKindRuleIds.contains(rule.id)) != nil { continue }
-            if !duplicates(of: rule, among: added + replaced, calendar: calendar).isEmpty { continue }
+            if let kept = duplicates(of: rule, among: added + replaced, calendar: calendar).first {
+                // The same benefit twice in one fetch (one per spend tier, say): one rule, its details joined.
+                if let extra = rule.details, kept.details?.contains(extra) != true {
+                    let details = [kept.details, extra].compactMap { $0 }.joined(separator: "\n\n")
+                    if let i = added.firstIndex(where: { $0.id == kept.id }) { added[i].details = details }
+                    if let i = replaced.firstIndex(where: { $0.id == kept.id }) { replaced[i].details = details }
+                    if let i = rules.firstIndex(where: { $0.id == kept.id }) { rules[i].details = details }
+                }
+                continue
+            }
             let dups = duplicates(of: rule, among: rules, calendar: calendar)
             if rule.kind == .base, !dups.isEmpty {
                 keptBaseIds.formUnion(dups.map(\.id))
@@ -181,6 +194,7 @@ final class CardStore: ObservableObject {
             if cards[i].statementDay == nil, let day = fetch.statementDay { cards[i].statementDay = day }
             if cards[i].pointValueTHB == nil, let value = fetch.pointValueTHB { cards[i].pointValueTHB = value }
             if let page = fetch.cardPage { cards[i].pageURL = page }
+            if let page = fetch.promotionsPage { cards[i].promotionsPageURL = page }
         }
         fetchInfo[cardId] = CardFetchInfo(month: month, sources: fetch.sources, searchSuggestionsHTML: fetch.searchSuggestionsHTML)
         save()

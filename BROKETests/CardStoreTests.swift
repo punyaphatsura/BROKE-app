@@ -155,8 +155,11 @@ struct CardStoreTests {
         store.applyFetch(fetch(a), month: "2026-12", now: now)
         #expect(store.cards[0].pageURL == "https://bank/card")
         found.cardPage = "https://bank/card-new"
+        found.promotionsPage = "https://bank/promotions"
         store.applyFetch(found, month: "2026-12", now: now)
+        store.applyFetch(fetch(a), month: "2026-12", now: now)
         #expect(store.cards[0].pageURL == "https://bank/card-new")
+        #expect(store.cards[0].promotionsPageURL == "https://bank/promotions")
     }
 
     @Test func applyFetch_replacesExistingGroupWithSameId() {
@@ -192,6 +195,40 @@ struct CardStoreTests {
         let twin = rule(a, .promo, .dining, merchants: ["grab"], validTo: tomorrow)
         store.applyFetch(fetch(a, [first, twin]), month: "2026-12", now: now)
         #expect(store.rules.map(\.id) == [first.id])
+    }
+
+    @Test func applyFetch_differentRatesWithTheirOwnNames_areTwoBenefits() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        var chosen = rule(a, .promo, .other)
+        chosen.title = "เลือกหมวดรับคะแนน X3"
+        chosen.reward = .pointsPerTHB(0.12)
+        var birthday = rule(a, .promo, .other)
+        birthday.title = "โบนัสเดือนเกิด X5"
+        birthday.reward = .pointsPerTHB(0.2)
+        store.applyFetch(fetch(a, [chosen, birthday]), month: "2026-12", now: now)
+        #expect(store.rules.map(\.id) == [chosen.id, birthday.id])
+        var again = birthday
+        again.id = UUID()
+        store.applyFetch(fetch(a, [again]), month: "2026-12", now: now)
+        #expect(store.rules.map(\.id) == [chosen.id, birthday.id])
+    }
+
+    @Test func applyFetch_theSameBenefitTwiceInOneFetch_isOneRuleWithBothDetails() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        func tier(_ details: String) -> CardRule {
+            var r = rule(a, .info, .travel, merchants: ["การบินไทย"], validTo: tomorrow)
+            r.title = "ผ่อน 0% การบินไทย"
+            r.reward = nil
+            r.details = details
+            return r
+        }
+        let first = tier("• ยอด 20,000 บาท ผ่อน 4 เดือน")
+        store.applyFetch(fetch(a, [first, tier("• ยอด 50,000 บาท ผ่อน 6 เดือน"), tier("• ยอด 20,000 บาท ผ่อน 4 เดือน")]),
+                         month: "2026-12", now: now)
+        #expect(store.rules.map(\.id) == [first.id])
+        #expect(store.rules[0].details == "• ยอด 20,000 บาท ผ่อน 4 เดือน\n\n• ยอด 50,000 บาท ผ่อน 6 เดือน")
     }
 
     @Test func applyFetch_duplicateOfApproved_takesTheNewTerms() {

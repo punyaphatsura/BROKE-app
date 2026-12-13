@@ -227,7 +227,7 @@ struct PromoRefresherTests {
                        sourced(.promo, "https://www.savcurv.com/card"),
                        sourced(.promo, "https://www.uob.co.th/benefits"), sourced(.promo, "https://www.uob.co.th/third")]
         await r.refreshAll(now: now)
-        #expect(stub.cardPagesSeen[a] == ["https://www.uob.co.th/card", "https://www.uob.co.th/benefits"])
+        #expect(stub.cardPagesSeen[a] == ["https://www.uob.co.th/card", "https://www.uob.co.th/benefits", "https://www.uob.co.th/third"])
         #expect(stub.cardPagesSeen[store.cards[1].id] == [])
     }
 
@@ -239,7 +239,9 @@ struct PromoRefresherTests {
         var copy = rule
         copy.sourceURL = "https://www.cardx.co.th/card"
         let third = { var r = rule; r.sourceURL = "https://www.cardx.co.th/third"; return r }()
-        #expect(PromoRefresher.cardPages(card, rules: [copy, rule, third]) == ["https://www.cardx.co.th/card", "https://www.cardx.co.th/benefits"])
+        #expect(PromoRefresher.cardPages(card, rules: [copy, rule, third]) == ["https://www.cardx.co.th/card", "https://www.cardx.co.th/benefits", "https://www.cardx.co.th/third"])
+        card.promotionsPageURL = "https://www.cardx.co.th/promotions"
+        #expect(PromoRefresher.cardPages(card, rules: [copy, rule, third]) == ["https://www.cardx.co.th/card", "https://www.cardx.co.th/promotions", "https://www.cardx.co.th/benefits"])
     }
 
     @Test func refreshCost_isActiveCardsTimesCost() {
