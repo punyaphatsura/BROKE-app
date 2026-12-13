@@ -407,7 +407,8 @@ final class CardPromoService {
 
     /// The rate a rule pays, from the reward as the bank states it; `broken` when a stated number is not positive.
     /// A percent over 100 is an amount put in the rate field (a 2,000 baht credit read as 2000%): no rate.
-    /// `times_base` scales `everyday`, the card's everyday rate; so do points with no amount spent ("สูงสุด X5" read as points 5).
+    /// `times_base` scales `everyday`, the card's everyday rate, up to 100%. Points with no amount spent ("สูงสุด X5"
+    /// read as points 5) scale a points everyday rate; on a cashback card or for a redemption (the points it costs) they are no rate.
     private static func reward(_ raw: RawRule, everyday: Reward?) -> (reward: Reward?, broken: Bool) {
         if let percent = raw.discount_percent {
             return (percent > 0 && percent <= 100 ? .discountPercent(percent) : nil, percent <= 0)
@@ -418,12 +419,17 @@ final class CardPromoService {
         if let points = raw.points, let per = raw.per_thb {
             return (points > 0 && per > 0 ? .pointsPerTHB(points / per) : nil, points <= 0 || per <= 0)
         }
-        if let times = raw.times_base ?? raw.points {
+        if let points = raw.points {
+            guard points > 0 else { return (nil, true) }
+            guard case .pointsPerTHB(let v)? = everyday, raw.redeems_points != true else { return (nil, false) }
+            return (.pointsPerTHB(v * points), false)
+        }
+        if let times = raw.times_base {
             guard times > 0 else { return (nil, true) }
             switch everyday {
-            case .cashbackPercent(let v)?: return (.cashbackPercent(v * times), false)
+            case .cashbackPercent(let v)?: return (v * times <= 100 ? .cashbackPercent(v * times) : nil, false)
             case .pointsPerTHB(let v)?: return (.pointsPerTHB(v * times), false)
-            case .discountPercent(let v)?: return (.discountPercent(v * times), false)
+            case .discountPercent(let v)?: return (v * times <= 100 ? .discountPercent(v * times) : nil, false)
             case nil: return (nil, false)
             }
         }

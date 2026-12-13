@@ -150,6 +150,16 @@ struct CardPromoServiceTests {
         #expect(try promo(#""points":5"#).kind == .info)
     }
 
+    @Test func parse_barePointsAreNoMultiple_ofACashbackRate_orForARedemption() throws {
+        // "แลก 1,000 คะแนน" read as points 1000 on a 1% cashback card: never 1000% cashback.
+        let cashbackCard = try promo(#""points":1000,"redeems_points":true"#, everyday: .cashbackPercent(1))
+        #expect(cashbackCard.reward == nil)
+        #expect(cashbackCard.kind == .info)
+        #expect(try promo(#""points":5"#, everyday: .cashbackPercent(1)).kind == .info)
+        #expect(try promo(#""points":1000,"redeems_points":true"#, everyday: .pointsPerTHB(0.04)).kind == .info)
+        #expect(try promo(#""times_base":200"#, everyday: .cashbackPercent(1)).kind == .info)
+    }
+
     @Test func parse_aMultipleScalesTheStoredEverydayRate_elseTheOneInThisFetch() throws {
         func rate(_ r: CardRule?) -> Double? {
             if case .pointsPerTHB(let v)? = r?.reward { return v } else { return nil }
