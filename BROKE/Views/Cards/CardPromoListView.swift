@@ -303,7 +303,7 @@ struct CardArtView: View {
     }
 }
 
-/// Full detail of one promo: every merchant, every condition, the note, its source, and hide or show.
+/// Full detail of one promo: its name, every merchant, how to register, every condition, the note, its page, and hide or show.
 struct PromoDetailSheet: View {
     let rule: CardRule
     @EnvironmentObject var cardStore: CardStore
@@ -318,12 +318,18 @@ struct PromoDetailSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
                         if let card { Text(card.name).font(.jakarta(13)).foregroundStyle(theme.muted) }
-                        Text(rule.merchants.isEmpty ? line.place : rule.merchants.joined(separator: ", "))
+                        Text(rule.title ?? (rule.merchants.isEmpty ? line.place : rule.merchants.joined(separator: ", ")))
                             .font(.jakarta(20, .bold)).foregroundStyle(theme.ink)
                         if let amount = line.amount {
                             Text("\(amount.value) \(amount.per)")
                                 .font(.jakarta(17, .heavy)).foregroundStyle(theme.accentText)
                         }
+                    }
+                    if rule.title != nil && !rule.merchants.isEmpty {
+                        detailBlock("ร้านที่ร่วม", rule.merchants.joined(separator: ", "))
+                    }
+                    if let how = rule.registrationHow {
+                        detailBlock("วิธีลงทะเบียน", how)
                     }
                     let terms = conditions
                     if !terms.isEmpty {
@@ -339,7 +345,7 @@ struct PromoDetailSheet: View {
                         Text(rule.note).font(.jakarta(14)).foregroundStyle(theme.muted)
                     }
                     if let source = rule.sourceURL.flatMap(URL.init(string:)) {
-                        Link("ดูที่มาของโปรนี้", destination: source)
+                        Link("อ่านรายละเอียดเต็ม", destination: source)
                             .font(.jakarta(14, .semibold)).foregroundStyle(theme.accentText)
                     }
                     if rule.kind != .base {
@@ -363,6 +369,18 @@ struct PromoDetailSheet: View {
 
     private static let registration = "ต้องลงทะเบียนก่อนใช้"
 
+    /// A labelled block; the text can be selected, so an SMS code can be copied.
+    private func detailBlock(_ label: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.jakarta(12.5, .semibold)).foregroundStyle(theme.muted)
+            Text(text).font(.jakarta(14)).foregroundStyle(theme.ink).textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(theme.core2))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.ring, lineWidth: 1))
+    }
+
     private var conditions: [String] {
         var terms: [String] = []
         if rule.requiresRegistration { terms.append(Self.registration) }
@@ -371,7 +389,11 @@ struct PromoDetailSheet: View {
         if let id = rule.capGroupId, let cap = cardStore.capGroups.first(where: { $0.id == id }) {
             terms.append("ได้สูงสุด \(CardFormat.baht(cap.rewardCapTHB)) ต่อรอบบัตร")
         }
-        if let to = rule.validTo { terms.append("ใช้ได้ถึง \(CardFormat.dayMonth(to))") }
+        switch (rule.validFrom, rule.validTo) {
+        case let (from?, to?): terms.append("ใช้ได้ \(CardFormat.dayMonth(from)) – \(CardFormat.dayMonth(to))")
+        case let (nil, to?): terms.append("ใช้ได้ถึง \(CardFormat.dayMonth(to))")
+        default: break
+        }
         return terms
     }
 }

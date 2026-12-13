@@ -33,6 +33,8 @@ struct PromoLine: Equatable {
             if rule.merchants.count > 2 { pieces.append("และอีก \(rule.merchants.count - 2) ร้าน") }
         } else if rule.spendCategory == .other && rule.kind == .base {
             place = "ร้านอื่นทั้งหมด"
+        } else if rule.kind == .info || rule.reward == nil, let title = rule.title {
+            place = title
         } else if rule.spendCategory == .other && rule.kind == .info && !rule.note.isEmpty {
             place = rule.note
             noteIsPlace = true

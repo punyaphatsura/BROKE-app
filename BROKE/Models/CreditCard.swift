@@ -140,6 +140,10 @@ struct CardRule: Identifiable, Codable, Equatable {
     var validTo: Date?
     var requiresRegistration: Bool = false
     var note: String = ""
+    /// The promo's own name, as the bank titles it.
+    var title: String?
+    /// How to register, as the bank states it (SMS keyword and number, app, website).
+    var registrationHow: String?
     var sourceURL: String?
     var status: RuleStatus = .approved
 }

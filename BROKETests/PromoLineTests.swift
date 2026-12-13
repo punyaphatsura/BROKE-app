@@ -59,6 +59,20 @@ struct PromoLineTests {
         #expect(line.condition == "")
     }
 
+    @Test func place_infoWithTitleUsesTitle_noteBecomesCondition() {
+        var r = rule(.info, .other, reward: nil)
+        r.title = "CardX JCB Super & Dining Surprise"
+        r.note = "รับเงินคืน 200 บาท/เดือน\n• ต้องใช้จ่ายทั้งสองหมวด"
+        let line = PromoLine.make(r, capGroups: [], now: now)
+        #expect(line.place == "CardX JCB Super & Dining Surprise")
+        #expect(line.condition == "รับเงินคืน 200 บาท/เดือน")
+        var noRate = rule(.promo, .grocery, reward: nil)
+        noRate.title = "CardX JCB Super & Dining Surprise"
+        #expect(PromoLine.make(noRate, capGroups: [], now: now).place == "CardX JCB Super & Dining Surprise")
+        noRate.reward = .cashbackPercent(5)
+        #expect(PromoLine.make(noRate, capGroups: [], now: now).place == "ซูเปอร์มาร์เก็ต")
+    }
+
     @Test func condition_ordersPieces() {
         var r = rule(merchants: ["Grab"])
         r.requiresRegistration = true

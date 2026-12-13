@@ -20,9 +20,14 @@ final class CardPromoService {
             Task { @MainActor in GeminiCreditStore.shared.recordCall(.promoFetch) }
             let metadata = searchResponse.candidates.first?.groundingMetadata
             try Self.requireGrounding(chunkCount: metadata?.groundingChunks.count ?? 0)
-            guard let findings = searchResponse.text, !findings.isEmpty else {
+            guard let text = searchResponse.text, !text.isEmpty else {
                 throw NSError(domain: "CardPromo", code: 1, userInfo: [NSLocalizedDescriptionKey: "ค้นหาโปรไม่สำเร็จ · ลองอีกครั้ง"])
             }
+
+            // Mark each sentence with the pages behind it, so the conversion can give every promo its own page.
+            let supports = (metadata?.groundingSupports ?? []).filter { $0.segment.partIndex == 0 }
+                .map { (end: $0.segment.endIndex, chunks: $0.groundingChunkIndices) }
+            let findings = Self.cite(text, supports: supports)
 
             // Step 2: convert findings to JSON, no tools.
             let converter = ai.generativeModel(
@@ -30,12 +35,13 @@ final class CardPromoService {
                 generationConfig: GenerationConfig(responseMIMEType: "application/json"))
             let convResponse = try await converter.generateContent(
                 Self.conversionPrompt(searchName: card.searchName, includeBase: includeBase, month: month, findings: findings))
-            guard let text = convResponse.text else {
+            guard let json = convResponse.text else {
                 throw NSError(domain: "CardPromo", code: 1, userInfo: [NSLocalizedDescriptionKey: "อ่านผลโปรไม่สำเร็จ · ลองอีกครั้ง"])
             }
-            var fetch = try Self.parse(text, cardId: card.id, month: month)
-            fetch.sources = (metadata?.groundingChunks ?? []).compactMap { chunk in
-                guard let web = chunk.web, let uri = web.uri else { return nil }
+            let chunkURIs = await Self.resolve((metadata?.groundingChunks ?? []).map { $0.web?.uri ?? "" })
+            var fetch = try Self.parse(json, cardId: card.id, month: month, sourceURIs: chunkURIs)
+            fetch.sources = zip(metadata?.groundingChunks ?? [], chunkURIs).compactMap { chunk, uri in
+                guard let web = chunk.web, !uri.isEmpty else { return nil }
                 return PromoSource(title: web.title ?? uri, uri: uri)
             }
             fetch.searchSuggestionsHTML = metadata?.searchEntryPoint?.renderedContent
@@ -45,6 +51,40 @@ final class CardPromoService {
         } catch {
             SlipExtractionService.noteGeminiFailure(error)
             throw NSError(domain: "CardPromo", code: 2, userInfo: [NSLocalizedDescriptionKey: SlipExtractionService.geminiErrorMessage(error)])
+        }
+    }
+
+    /// Puts "[n]" (1-based source numbers) after each supported stretch of `text`; `end` is a UTF-8 offset.
+    static func cite(_ text: String, supports: [(end: Int, chunks: [Int])]) -> String {
+        var marks: [Int: [Int]] = [:]
+        for s in supports where !s.chunks.isEmpty { marks[s.end, default: []] += s.chunks }
+        var out = text
+        for end in marks.keys.sorted(by: >) {
+            let utf8 = out.utf8
+            guard end >= 0, end <= utf8.count,
+                  let at = String.Index(utf8.index(utf8.startIndex, offsetBy: end), within: out) else { continue }
+            var seen = Set<Int>()
+            let tag = marks[end]!.filter { seen.insert($0).inserted }.map { "[\($0 + 1)]" }.joined()
+            out.insert(contentsOf: " \(tag)", at: at)
+        }
+        return out
+    }
+
+    /// Grounding gives Google redirect links; follow each once to keep the bank's own page. A link that fails stays as given.
+    static func resolve(_ uris: [String]) async -> [String] {
+        await withTaskGroup(of: (Int, String).self) { group in
+            for (i, uri) in uris.enumerated() {
+                group.addTask {
+                    guard let url = URL(string: uri) else { return (i, uri) }
+                    var request = URLRequest(url: url, timeoutInterval: 8)
+                    request.httpMethod = "HEAD"
+                    let final = try? await URLSession.shared.data(for: request).1.url
+                    return (i, final?.absoluteString ?? uri)
+                }
+            }
+            var out = uris
+            for await (i, uri) in group { out[i] = uri }
+            return out
         }
     }
 
@@ -64,11 +104,12 @@ final class CardPromoService {
     }
 
     static func searchPrompt(searchName: String, includeBase: Bool, month: Date) -> String {
-        var q = "โปรโมชันบัตรเครดิต \(searchName) ประจำเดือน \(thaiMonth(month))"
+        var q = "ทุกโปรโมชันของบัตรเครดิต \(searchName) ที่ใช้ได้ในเดือน \(thaiMonth(month)) รวมโปรที่เริ่มก่อนเดือนนี้แต่ยังไม่หมดเขต"
+            + " ทั้งโปรร้านค้า โปรหมวดร้าน และโปรใช้จ่ายครบตามเงื่อนไขแล้วรับเงินคืนหรือคะแนน"
         if includeBase {
             q += " และอัตราเงินคืน/คะแนนสะสมปกติของบัตร มูลค่าคะแนนต่อบาท และเงื่อนไขเพดานเงินคืนหรือคะแนนต่อรอบสเตตเมนต์"
         }
-        q += " พร้อมเงื่อนไข เพดาน ยอดใช้จ่ายขั้นต่ำ การลงทะเบียน และวันที่โปรเริ่มและสิ้นสุด"
+        q += " บอกชื่อโปร ร้านที่ร่วมรายการ เงื่อนไข เพดาน ยอดใช้จ่ายขั้นต่ำ วิธีลงทะเบียน (เช่น รหัส SMS และเบอร์ที่ส่ง หรือแอป) และวันที่โปรเริ่มและสิ้นสุด"
         return q
     }
 
@@ -76,6 +117,7 @@ final class CardPromoService {
         """
         Convert the following search findings into JSON.
         Use only facts present in the findings; omit anything not stated. Write Thai characters directly, never \\u escapes.
+        Return one rule for every promotion in the findings. Markers like [3] after a sentence number the web pages it came from.
 
         \(prompt(searchName: searchName, includeBase: includeBase, month: month))
 
@@ -103,10 +145,13 @@ final class CardPromoService {
         }
         p += """
 
+        A fixed baht amount (a 100 baht discount, 200 baht cashback per month) is not a rate: set reward_type and reward_value to null and state the amount in note_th.
         Units: for cashback_percent, reward_value is a percent number (5 means 5%, not 0.05). For points_per_thb, reward_value is points per 1 THB spent, and points_program is the short name of the points paid (for example "The 1", "UOB", "PointX"); points_program is null for cashback.
 
+        For each rule: title_th is the promotion's own name as the bank titles it; registration_th is how to register exactly as stated (SMS keyword and number, app, website), null if none; note_th is one short summary line, then each key condition or exclusion on its own line starting with "• "; source is the marker number of the page the rule came from, null if unmarked.
+
         Return ONLY the JSON, with no markdown and no other text, in exactly this shape:
-        {"statement_day": int|null, "point_value_thb": number|null, "rules": [{"kind":"base|promo|info","spend_category":"dining|grocery|online|fuel|travel|transport|entertainment|departmentStore|overseas|other","merchants":[string],"reward_type":"cashback_percent|points_per_thb|null","reward_value":number|null,"points_program":string|null,"stacks_on_base":bool,"min_spend_per_txn":number|null,"cap_group":string|null,"cap_thb":number|null,"valid_from":"yyyy-MM-dd"|null,"valid_to":"yyyy-MM-dd"|null,"requires_registration":bool,"note_th":string,"source_url":string|null}]}
+        {"statement_day": int|null, "point_value_thb": number|null, "rules": [{"kind":"base|promo|info","spend_category":"dining|grocery|online|fuel|travel|transport|entertainment|departmentStore|overseas|other","merchants":[string],"reward_type":"cashback_percent|points_per_thb|null","reward_value":number|null,"points_program":string|null,"stacks_on_base":bool,"min_spend_per_txn":number|null,"cap_group":string|null,"cap_thb":number|null,"valid_from":"yyyy-MM-dd"|null,"valid_to":"yyyy-MM-dd"|null,"requires_registration":bool,"title_th":string|null,"registration_th":string|null,"note_th":string,"source":int|null}]}
         """
         return p
     }
@@ -134,6 +179,9 @@ final class CardPromoService {
         var valid_to: String?
         var requires_registration: Bool?
         var note_th: String?
+        var title_th: String?
+        var registration_th: String?
+        var source: Int?
         var source_url: String?
     }
 
@@ -151,7 +199,8 @@ final class CardPromoService {
         return cal.date(byAdding: .year, value: -543, to: d)
     }
 
-    static func parse(_ text: String, cardId: UUID, month: Date) throws -> PromoFetch {
+    /// `sourceURIs` are the grounding pages in order; a rule's `source` marker number picks one.
+    static func parse(_ text: String, cardId: UUID, month: Date, sourceURIs: [String] = []) throws -> PromoFetch {
         let clean = stripBadUnicodeEscapes(text)
             .replacingOccurrences(of: "```json", with: "")
             .replacingOccurrences(of: "```", with: "")
@@ -220,9 +269,18 @@ final class CardPromoService {
             rule.validTo = raw.valid_to.flatMap { Self.ceDate($0, df) }
             // A promo with no stated end never lingers: it ends with the fetch month.
             if rule.kind == .promo && rule.validTo == nil { rule.validTo = monthEnd }
+            // A promo that states no rate (a fixed discount, a monthly spend target) is shown, not ranked.
+            // One with a broken rate (0, or a type without a value) stays a promo and is dropped as before.
+            if rule.kind == .promo && raw.reward_type == nil && raw.reward_value == nil { rule.kind = .info }
             rule.requiresRegistration = raw.requires_registration ?? false
             rule.note = raw.note_th ?? ""
-            rule.sourceURL = raw.source_url
+            rule.title = Self.nonBlank(raw.title_th)
+            rule.registrationHow = Self.nonBlank(raw.registration_th)
+            if let n = raw.source, sourceURIs.indices.contains(n - 1), !sourceURIs[n - 1].isEmpty {
+                rule.sourceURL = sourceURIs[n - 1]
+            } else {
+                rule.sourceURL = raw.source_url
+            }
 
             if let cap = raw.cap_thb, cap > 0 {
                 let name = raw.cap_group.flatMap { $0.isEmpty ? nil : $0 } ?? rule.id.uuidString
@@ -249,6 +307,10 @@ final class CardPromoService {
             unknownCategoryRuleIds: unknown,
             unknownKindRuleIds: unknownKinds
         )
+    }
+
+    private static func nonBlank(_ s: String?) -> String? {
+        s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// `unknownCategory`/`unknownKind` come from `PromoFetch.unknownCategoryRuleIds`/`unknownKindRuleIds`; the rule no longer carries the raw string.

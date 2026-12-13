@@ -74,12 +74,14 @@ struct CardPromoServiceTests {
         #expect(CardPromoService.validationIssue(f.rules[0]) == nil)
     }
 
-    @Test func parse_promoWithoutReward_flagsIssue() throws {
+    @Test func parse_promoWithoutReward_isKeptAsInfo_endingWithTheMonth() throws {
         let json = """
-        {"rules":[{"kind":"promo","spend_category":"dining","reward_type":null,"reward_value":null}]}
+        {"rules":[{"kind":"promo","spend_category":"dining","merchants":["Sushiro"],"reward_type":null,"reward_value":null}]}
         """
         let f = try CardPromoService.parse(json, cardId: cardId, month: month)
-        #expect(CardPromoService.validationIssue(f.rules[0]) == "ต้องแก้ไข: ไม่มีอัตรารางวัล")
+        #expect(f.rules[0].kind == .info)
+        #expect(f.rules[0].validTo == bangkokDate(2026, 12, 31))
+        #expect(CardPromoService.validationIssue(f.rules[0]) == nil)
     }
 
     @Test func parse_unknownCategory_mapsToOther_withIssue() throws {
@@ -277,5 +279,44 @@ struct CardPromoServiceTests {
         #expect(CardPromoService.validationIssue(r) == "ต้องแก้ไข: ไม่มีอัตรารางวัล")
         r.reward = .pointsPerTHB(1)
         #expect(CardPromoService.validationIssue(r) == nil)
+    }
+    // MARK: - Promo details and per-promo sources
+
+    @Test func parse_readsTitleRegistrationAndSourceNumber() throws {
+        let json = """
+        {"rules":[
+         {"kind":"info","spend_category":"other","title_th":"  CardX JCB Super & Dining Surprise ",
+          "registration_th":"ส่ง SMS พิมพ์ SD เว้นวรรค เลขบัตร 12 หลักท้าย ไปที่ 4545777","source":2,
+          "note_th":"รับเงินคืน 200 บาท/เดือน"},
+         {"kind":"info","spend_category":"other","title_th":"","registration_th":" ","source":9,"source_url":"https://bank.example/p"}]}
+        """
+        let f = try CardPromoService.parse(json, cardId: cardId, month: month, sourceURIs: ["https://a", "https://b"])
+        #expect(f.rules[0].title == "CardX JCB Super & Dining Surprise")
+        #expect(f.rules[0].registrationHow == "ส่ง SMS พิมพ์ SD เว้นวรรค เลขบัตร 12 หลักท้าย ไปที่ 4545777")
+        #expect(f.rules[0].sourceURL == "https://b")
+        #expect(f.rules[1].title == nil)
+        #expect(f.rules[1].registrationHow == nil)
+        #expect(f.rules[1].sourceURL == "https://bank.example/p")
+    }
+
+    @Test func cite_marksEachSupportedSentenceWithItsSources() {
+        let text = "โปร ก ใช้ได้ถึงสิ้นเดือน โปร B ต้องลงทะเบียน"
+        let firstEnd = "โปร ก ใช้ได้ถึงสิ้นเดือน".utf8.count
+        let cited = CardPromoService.cite(text, supports: [(end: firstEnd, chunks: [0]), (end: text.utf8.count, chunks: [1, 2])])
+        #expect(cited == "โปร ก ใช้ได้ถึงสิ้นเดือน [1] โปร B ต้องลงทะเบียน [2][3]")
+    }
+
+    @Test func cite_skipsOffsetsOutsideTheText() {
+        #expect(CardPromoService.cite("abc", supports: [(end: 99, chunks: [0])]) == "abc")
+    }
+
+    @Test func prompts_askForEveryPromoWithDetails() {
+        let search = CardPromoService.searchPrompt(searchName: "CardX JCB", includeBase: false, month: month)
+        #expect(search.contains("ทุกโปร"))
+        #expect(search.contains("วิธีลงทะเบียน"))
+        let conv = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F")
+        #expect(conv.contains("\"title_th\""))
+        #expect(conv.contains("\"registration_th\""))
+        #expect(conv.contains("\"source\""))
     }
 }
