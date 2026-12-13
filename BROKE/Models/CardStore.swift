@@ -127,7 +127,7 @@ final class CardStore: ObservableObject {
                 && old.spendCategory == rule.spendCategory
                 && Set(old.merchants.map(CreditCard.normalize)) == merchants
                 && Self.sameDay(old.validTo, rule.validTo, calendar)
-                && (old.reward == rule.reward || old.title == nil || rule.title == nil
+                && ((old.reward != nil && old.reward == rule.reward) || old.title == nil || rule.title == nil
                     || CreditCard.normalize(old.title ?? "") == CreditCard.normalize(rule.title ?? ""))
         }
     }

@@ -214,6 +214,20 @@ struct CardStoreTests {
         #expect(store.rules.map(\.id) == [chosen.id, birthday.id])
     }
 
+    @Test func applyFetch_twoNamedBenefitsWithNoRate_areTwo() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        func info(_ title: String) -> CardRule {
+            var r = rule(a, .info, .other, validTo: tomorrow)
+            r.title = title
+            r.reward = nil
+            return r
+        }
+        let coupon = info("Mega Wonder รับ Starbucks e-Coupon"), installments = info("ผ่อน 0% นาน 4 เดือน")
+        store.applyFetch(fetch(a, [coupon, installments]), month: "2026-12", now: now)
+        #expect(store.rules.map(\.id) == [coupon.id, installments.id])
+    }
+
     @Test func applyFetch_theSameBenefitTwiceInOneFetch_isOneRuleWithBothDetails() {
         let (store, _, _) = makeStore()
         let a = store.cards[0].id
