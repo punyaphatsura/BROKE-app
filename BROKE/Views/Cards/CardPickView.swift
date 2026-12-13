@@ -49,7 +49,7 @@ struct CardPickView: View {
                     if line.needsRegistration || !line.condition.isEmpty {
                         conditionText(line).font(.jakarta(13)).padding(.top, 4)
                     }
-                    if let perk = pick.perks[top.card.id] {
+                    if let perk = pick.perks[top.card.id], perk != top.rule {
                         Text(PromoLine.perk(perk, amount: amount))
                             .font(.jakarta(13, .semibold))
                             .foregroundStyle(theme.accentText)
@@ -102,7 +102,7 @@ struct CardPickView: View {
                     .font(.jakarta(12.5))
                     .foregroundStyle(option.isSure ? theme.muted : theme.warnFg)
                     .lineLimit(1)
-                if let perk = pick.perks[option.card.id] {
+                if let perk = pick.perks[option.card.id], perk != option.rule {
                     Text(PromoLine.perk(perk, amount: self.amount))
                         .font(.jakarta(12.5, .semibold))
                         .foregroundStyle(theme.accentText)
@@ -132,7 +132,9 @@ struct CardPickView: View {
 
     /// The option's reason; a card with a gift at this shop has a shop promo, so its everyday rate is just "อัตราปกติ".
     private func reason(_ option: CardPicker.Option) -> String {
-        option.tier == .everyday && pick.perks[option.card.id] != nil ? "อัตราปกติ" : option.reason
+        if option.group == .gift { return PromoLine.perk(option.rule, amount: amount) }
+        let reason = option.tier == .everyday && pick.perks[option.card.id] != nil ? "อัตราปกติ" : option.reason
+        return option.rule.redeemsPoints == true ? reason + " · ต้องแลกคะแนน" : reason
     }
 
     /// Why an option is only "อาจใช้ได้": the bill may not reach its minimum, or Jev was unsure.

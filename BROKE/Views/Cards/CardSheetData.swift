@@ -22,6 +22,7 @@ enum CardFormat {
         switch rule.reward {
         case .cashbackPercent(let v)?: reward = "เงินคืน \(num(v))%"
         case .pointsPerTHB(let v)?: reward = "x\(num(v)) แต้ม/บาท"
+        case .discountPercent(let v)?: reward = "ส่วนลด \(num(v))%"
         case nil: break
         }
         if rule.stacksOnBase { reward = [reward, "เพิ่มจากปกติ"].compactMap { $0 }.joined(separator: " ") }

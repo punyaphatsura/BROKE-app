@@ -11,6 +11,7 @@ import Foundation
 private final class Stub {
     var calls: [UUID: Int] = [:]
     var includeBaseSeen: [UUID: Bool] = [:]
+    var everydaySeen: [UUID: Reward?] = [:]
     var mode: Mode = .empty
     var gate: CheckedContinuation<Void, Never>?
     var gateFirst = false
@@ -18,9 +19,10 @@ private final class Stub {
 
     var total: Int { calls.values.reduce(0, +) }
 
-    func fetch(_ card: CreditCard, _ includeBase: Bool, _ month: Date) async throws -> PromoFetch {
+    func fetch(_ card: CreditCard, _ includeBase: Bool, _ month: Date, everyday: Reward? = nil) async throws -> PromoFetch {
         calls[card.id, default: 0] += 1
         includeBaseSeen[card.id] = includeBase
+        everydaySeen[card.id] = everyday
         if gateFirst {
             gateFirst = false
             await withCheckedContinuation { gate = $0 }
@@ -50,7 +52,7 @@ private let now = Date(timeIntervalSince1970: 1_800_000_000)
 private func make(disabled: Bool = false) -> (PromoRefresher, CardStore, Stub) {
     let store = CardStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
     let stub = Stub()
-    let refresher = PromoRefresher(cardStore: store, autoFetchDisabled: disabled, fetch: { try await stub.fetch($0, $1, $2) })
+    let refresher = PromoRefresher(cardStore: store, autoFetchDisabled: disabled, fetch: { try await stub.fetch($0, $1, $3, everyday: $2) })
     return (refresher, store, stub)
 }
 
@@ -141,7 +143,7 @@ struct PromoRefresherTests {
         let store = CardStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
         let id = store.cards[0].id
         var stampedDuringFetch: String?
-        let r = PromoRefresher(cardStore: store, autoFetchDisabled: false, fetch: { card, _, _ in
+        let r = PromoRefresher(cardStore: store, autoFetchDisabled: false, fetch: { card, _, _, _ in
             if card.id == id { stampedDuringFetch = store.attemptDays[id] }
             return emptyFetch(card.id)
         })
@@ -196,13 +198,16 @@ struct PromoRefresherTests {
         #expect(stub.calls.values.allSatisfy { $0 == 1 })
     }
 
-    @Test func includeBase_onlyWhenCardHasNoBase() async {
+    @Test func includeBase_onlyWhenCardHasNoBase_andTheEverydayRateIsPassed() async {
         let (r, store, stub) = make()
         let a = store.cards[0].id
-        store.rules = [CardRule(cardId: a, kind: .base, spendCategory: .other, reward: .cashbackPercent(1))]
+        store.rules = [CardRule(cardId: a, kind: .base, spendCategory: .dining, reward: .cashbackPercent(2)),
+                       CardRule(cardId: a, kind: .base, spendCategory: .other, reward: .cashbackPercent(1))]
         await r.refreshAll(now: now)
         #expect(stub.includeBaseSeen[a] == false)
         #expect(stub.includeBaseSeen[store.cards[1].id] == true)
+        #expect(stub.everydaySeen[a] == .some(.cashbackPercent(1)))
+        #expect(stub.everydaySeen[store.cards[1].id] == .some(nil))
     }
 
     @Test func refreshCost_isActiveCardsTimesCost() {

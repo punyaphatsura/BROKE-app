@@ -68,11 +68,11 @@ enum CardRewards {
         return true
     }
 
-    /// Reward rate in percent: cashback %, or `pointsPerTHB × pointValueTHB × 100`.
+    /// Reward rate in percent: cashback or discount %, or `pointsPerTHB × pointValueTHB × 100`.
     /// `nil` when the rule has no reward, or pays points and the card has no point value.
     static func ratePercent(_ rule: CardRule, card: CreditCard) -> Double? {
         switch rule.reward {
-        case .cashbackPercent(let percent): return percent
+        case .cashbackPercent(let percent), .discountPercent(let percent): return percent
         case .pointsPerTHB(let points): return card.pointValueTHB.map { points * $0 * 100 }
         case nil: return nil
         }

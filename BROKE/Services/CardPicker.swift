@@ -5,16 +5,33 @@
 
 import Foundation
 
-/// Which card to pay with at one shop. Jev judges which rules cover the shop; this code ranks the cards.
+/// Which card to pay with at one shop. Jev judges which rules cover the shop; this code ranks the cards:
+/// by the kind of reward (`Group`), then rate, then the lower cap first (use up the limited ones), then how specific.
 enum CardPicker {
     /// Noul at or above `yes` applies; between `no` and `yes` is "อาจใช้ได้"; below `no` does not apply.
     static let yes = 0.7
     static let no = 0.3
 
-    /// How specific the matching rule is. A rule that names the shop beats a category rule, which beats the everyday rate.
+    /// How specific the matching rule is: the shop by name, its category, or the everyday rate. Breaks the last ties.
     enum Tier: Int, Comparable {
         case merchant, category, everyday
         static func < (a: Tier, b: Tier) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    /// The kind of reward, in the owner's order: a discount, then promo cashback, a gift, promo points,
+    /// then the everyday cashback and points rates.
+    enum Group: Int, Comparable {
+        case discount, promoCashback, gift, promoPoints, everydayCashback, everydayPoints
+        static func < (a: Group, b: Group) -> Bool { a.rawValue < b.rawValue }
+
+        init(_ rule: CardRule) {
+            switch rule.reward {
+            case .discountPercent?: self = .discount
+            case .cashbackPercent?: self = rule.kind == .base ? .everydayCashback : .promoCashback
+            case .pointsPerTHB?: self = rule.kind == .base ? .everydayPoints : .promoPoints
+            case nil: self = .gift
+            }
+        }
     }
 
     struct Option: Equatable {
@@ -23,13 +40,18 @@ enum CardPicker {
         let tier: Tier
         /// false: Jev was unsure (between `no` and `yes`).
         let isSure: Bool
-        /// Rate in percent including a stacked everyday rate; nil when points have no value set.
+        /// Rate in percent including a stacked everyday rate; nil for a gift, or points with no value set.
         let value: Double?
+        /// The rule's cap in baht; nil when uncapped.
+        var cap: Double? = nil
+
+        var group: Group { Group(rule) }
     }
 
     struct Pick: Equatable {
         let top: Option?
-        /// One sure option per other card, best first, then the unsure options that would beat their card's sure one.
+        /// One sure option per other card, best first, then the unsure options that would beat their card's sure one,
+        /// then the promos paid by redeeming points that would: the owner would rather not redeem.
         let others: [Option]
         let isPinned: Bool
         /// Per card, a gift promo (no rate to rank) that Jev is sure covers the shop, such as a free dish.
@@ -135,49 +157,57 @@ enum CardPicker {
     static func pick(shop: ShopMatch, answers: [String: Double], cards: [CreditCard], rules: [CardRule],
                      capGroups: [CapGroup], usage: CardRewards.CapUsage, pinnedCardId: UUID?,
                      amount: Double? = nil, date: Date) -> Pick {
-        let pool = eligible(cards: cards, rules: rules, capGroups: capGroups, usage: usage, date: date)
+        let gifts = perkRules(cards: cards, rules: rules, date: date)
+        let pool = eligible(cards: cards, rules: rules, capGroups: capGroups, usage: usage, date: date) + gifts
+        let caps = Dictionary(capGroups.map { ($0.id, $0.rewardCapTHB) }, uniquingKeysWith: { a, _ in a })
         var sure: [Option] = []
         var unsure: [Option] = []
+        var redeeming: [Option] = []
         for card in cards where card.isActive {
             let own = pool.filter { $0.cardId == card.id }
             let everydayRate = own.filter { $0.kind == .base && isEveryday($0) }
                 .compactMap { CardRewards.ratePercent($0, card: card) }.max()
             let options = own.compactMap { rule -> Option? in
                 let (tier, p) = judge(rule, card: card, shop: shop, answers: answers)
+                let cap = rule.capGroupId.flatMap { caps[$0] }
                 if let minimum = rule.minSpendPerTxn, minimum > 0 {
-                    guard let amount else { return option(card, rule, tier, min(p, maybe), everydayRate) }
+                    guard let amount else { return option(card, rule, tier, min(p, maybe), everydayRate, cap) }
                     guard amount >= minimum else { return nil }
                 }
-                return option(card, rule, tier, p, everydayRate)
+                return option(card, rule, tier, p, everydayRate, cap)
             }
-            let best = sorted(options.filter(\.isSure)).first
+            let earned = options.filter { $0.rule.redeemsPoints != true }
+            let best = sorted(earned.filter(\.isSure)).first
             if let best { sure.append(best) }
-            // An unsure option is listed when it would beat its card's sure one, or the card has no sure one.
-            if let maybe = sorted(options.filter { !$0.isSure }).first,
-               best.map({ sorted([$0, maybe]).first == maybe }) ?? true {
-                unsure.append(maybe)
+            // An unsure or redeeming option is listed when it would beat its card's sure one, or the card has no sure one.
+            func beatsBest(_ option: Option) -> Bool { best.map { sorted([$0, option]).first == option } ?? true }
+            if let maybe = sorted(earned.filter { !$0.isSure }).first, beatsBest(maybe) { unsure.append(maybe) }
+            if let redeem = sorted(options.filter { $0.rule.redeemsPoints == true }).first, beatsBest(redeem) {
+                redeeming.append(redeem)
             }
         }
         var perks: [UUID: CardRule] = [:]
-        for rule in perkRules(cards: cards, rules: rules, date: date)
+        for rule in gifts
         where perks[rule.cardId] == nil && (answers[merchantId(rule)] ?? 0) >= yes {
             perks[rule.cardId] = rule
         }
         let ranked = sorted(sure)
         let pinned = ranked.first { $0.card.id == pinnedCardId }
         guard let top = pinned ?? ranked.first else {
-            return Pick(top: nil, others: sorted(unsure), isPinned: false, perks: perks)
+            return Pick(top: nil, others: sorted(unsure) + sorted(redeeming), isPinned: false, perks: perks)
         }
-        return Pick(top: top, others: ranked.filter { $0 != top } + sorted(unsure), isPinned: pinned != nil, perks: perks)
+        return Pick(top: top, others: ranked.filter { $0 != top } + sorted(unsure) + sorted(redeeming),
+                    isPinned: pinned != nil, perks: perks)
     }
 
     /// The option for `rule` at probability `p`; nil below `no`.
-    private static func option(_ card: CreditCard, _ rule: CardRule, _ tier: Tier, _ p: Double, _ everydayRate: Double?) -> Option? {
+    private static func option(_ card: CreditCard, _ rule: CardRule, _ tier: Tier, _ p: Double, _ everydayRate: Double?,
+                               _ cap: Double?) -> Option? {
         guard p >= no else { return nil }
         let value = CardRewards.ratePercent(rule, card: card).map {
             $0 + (rule.kind != .base && rule.stacksOnBase ? everydayRate ?? 0 : 0)
         }
-        return Option(card: card, rule: rule, tier: tier, isSure: p >= yes, value: value)
+        return Option(card: card, rule: rule, tier: tier, isSure: p >= yes, value: value, cap: cap)
     }
 
     private static func isEveryday(_ rule: CardRule) -> Bool { rule.spendCategory == .other && rule.merchants.isEmpty }
@@ -228,12 +258,14 @@ enum CardPicker {
         }
     }
 
-    /// Tier first, then value (unknown last), keeping input order for ties.
+    /// Group, then value (unknown last), then the lower cap (uncapped last), then tier, keeping input order for ties.
     private static func sorted(_ options: [Option]) -> [Option] {
         options.enumerated().sorted { a, b in
             let x = a.element, y = b.element
-            if x.tier != y.tier { return x.tier < y.tier }
+            if x.group != y.group { return x.group < y.group }
             if x.value != y.value { return (x.value ?? -.infinity) > (y.value ?? -.infinity) }
+            if x.cap != y.cap { return (x.cap ?? .infinity) < (y.cap ?? .infinity) }
+            if x.tier != y.tier { return x.tier < y.tier }
             return a.offset < b.offset
         }.map(\.element)
     }

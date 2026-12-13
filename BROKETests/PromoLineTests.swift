@@ -22,6 +22,16 @@ struct PromoLineTests {
         CardRule(cardId: cardId, kind: kind, spendCategory: cat, merchants: merchants, reward: reward)
     }
 
+    @Test func amount_discount() {
+        #expect(PromoLine.amount(rule(reward: .discountPercent(10))) == PromoLine.Amount(value: "10%", per: "ส่วนลด"))
+    }
+
+    @Test func redemption_isSaidInTheCondition() {
+        var r = rule()
+        r.redeemsPoints = true
+        #expect(PromoLine.make(r, capGroups: [], now: now).condition.contains("ต้องแลกคะแนน"))
+    }
+
     @Test func points_findsSmallestWholeStep() {
         #expect(PromoLine.points(0.12) == PromoLine.Amount(value: "3 แต้ม", per: "ทุก 25฿"))
         #expect(PromoLine.points(1.0 / 15) == PromoLine.Amount(value: "1 แต้ม", per: "ทุก 15฿"))
@@ -113,7 +123,7 @@ struct PromoLineTests {
     @Test func parse_readsPointsProgram() throws {
         let json = """
         {"rules":[{"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"grocery","merchants":["Tops"],
-          "reward_type":"points_per_thb","reward_value":0.12,"points_program":"The 1"}]}
+          "points":0.12,"points_program":"The 1"}]}
         """
         let f = try CardPromoService.parse(json, cardId: cardId, month: now)
         #expect(f.rules[0].pointsProgram == "The 1")

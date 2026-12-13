@@ -10,7 +10,8 @@ import Foundation
 final class CardPromoService {
     private static let bangkok = TimeZone(identifier: "Asia/Bangkok")!
 
-    func fetch(card: CreditCard, includeBase: Bool, month: Date) async throws -> PromoFetch {
+    /// `everyday` is the card's stored everyday rate, for promos stated as a multiple of it ("x3").
+    func fetch(card: CreditCard, includeBase: Bool, everyday: Reward?, month: Date) async throws -> PromoFetch {
         let ai = FirebaseAI.firebaseAI(backend: .googleAI())
         do {
             // Step 1: grounded natural-language search (no format instructions, they suppress search).
@@ -44,7 +45,8 @@ final class CardPromoService {
             guard let json = convResponse.text else {
                 throw NSError(domain: "CardPromo", code: 1, userInfo: [NSLocalizedDescriptionKey: "อ่านผลโปรไม่สำเร็จ · ลองอีกครั้ง"])
             }
-            var fetch = try Self.parse(json, cardId: card.id, month: month, sourceURIs: chunkURIs, readPages: section.numbers)
+            var fetch = try Self.parse(json, cardId: card.id, month: month, sourceURIs: chunkURIs, readPages: section.numbers,
+                                  everyday: everyday)
             fetch.sources = zip(metadata?.groundingChunks ?? [], chunkURIs).compactMap { chunk, uri in
                 guard let web = chunk.web, !uri.isEmpty else { return nil }
                 return PromoSource(title: web.title ?? uri, uri: uri)
@@ -210,11 +212,14 @@ final class CardPromoService {
 
     static func searchPrompt(searchName: String, includeBase: Bool, month: Date) -> String {
         var q = "ทุกโปรโมชันของบัตรเครดิต \(searchName) ที่ใช้ได้ในเดือน \(thaiMonth(month)) รวมโปรที่เริ่มก่อนเดือนนี้แต่ยังไม่หมดเขต"
-            + " ทั้งโปรร้านค้า โปรหมวดร้าน และโปรใช้จ่ายครบตามเงื่อนไขแล้วรับเงินคืนหรือคะแนน"
+            + " ทั้งโปรร้านค้า โปรหมวดร้าน ส่วนลด ของแถม และโปรใช้จ่ายครบตามเงื่อนไขแล้วรับเงินคืนหรือคะแนน"
+            + " รวมสิทธิประโยชน์ประจำบัตรที่ไม่มีวันหมด เช่น หมวดที่เลือกเองและโบนัสเดือนเกิด แต่ไม่เอาโปรสำหรับคนสมัครบัตรใหม่"
         if includeBase {
             q += " และอัตราเงินคืน/คะแนนสะสมปกติของบัตร มูลค่าคะแนนต่อบาท และเงื่อนไขเพดานเงินคืนหรือคะแนนต่อรอบสเตตเมนต์"
         }
-        q += " ไม่เอาโปรที่หมดเขตไปแล้ว แต่ละโปรบอกให้ครบ: ชื่อโปร สิ่งที่ได้ของแต่ละร้าน ร้านที่ร่วมรายการ ยอดใช้จ่ายขั้นต่ำ เพดานต่อเดือนและตลอดโปร (นับรวมทุกร้านหรือแยกต่อร้าน)"
+        q += " ไม่เอาโปรที่หมดเขตไปแล้ว แต่ละโปรบอกให้ครบ: ชื่อโปร สิ่งที่ได้ของแต่ละร้านตามที่ธนาคารเขียน (ส่วนลดทันที เงินคืน คะแนน หรือของแถม"
+            + " เช่น ลด 10% เงินคืน 15% 3 คะแนนทุก 25 บาท หรือ 3 เท่าของปกติ) ต้องแลกคะแนนก่อนไหม ร้านที่ร่วมรายการ ยอดใช้จ่ายขั้นต่ำ"
+            + " เพดานต่อเดือนและตลอดโปร (เป็นยอดใช้จ่ายหรือเป็นเงินคืน นับรวมทุกร้านหรือแยกต่อร้าน)"
             + " วิธีลงทะเบียน (เช่น รหัส SMS และเบอร์ที่ส่ง หรือแอป) ได้เงินคืนหรือคะแนนเมื่อไร ข้อยกเว้น และวันที่โปรเริ่มและสิ้นสุดพร้อมปี"
         return q
     }
@@ -268,14 +273,23 @@ final class CardPromoService {
         p += """
 
         Shops: merchants lists every participating shop the findings or pages name. When a promotion covers a whole category instead of named shops, leave merchants empty and say so plainly in details_md and note_th, for example "ทุกร้านในหมวดซูเปอร์มาร์เก็ต" with the stated exclusions; never write "ร้านที่ร่วมรายการ" without naming the shops.
-        Caps: cap_thb is the most reward in baht the rule pays in one cap period. When the bank caps the spend counted for a cashback rule instead, cap_thb is that spend times the rate (spend counted up to 200 baht at 15% cashback: 200 × 15% = 30). Rules that share one cap share one cap_group name. When each shop has the cap on its own (per shop, per merchant), set cap_per_shop to true and cap_thb to one shop's cap. Never multiply for a points_per_thb rule: its cap_thb is null unless the bank states the cap in baht, because a cap in points or in spend is not baht. State the cap and its period in details_md.
-        A fixed baht amount (a 100 baht discount, 200 baht cashback per month) is not a rate: set reward_type and reward_value to null and state the amount in note_th.
-        Units: for cashback_percent, reward_value is a percent number (5 means 5%, not 0.05). For points_per_thb, reward_value is points per 1 THB spent, and points_program is the short name of the points paid (for example "The 1", "UOB", "PointX"); points_program is null for cashback.
+        Rewards: copy each reward the way the bank states it and leave the arithmetic to the app. Fill only the field that matches and leave the others null:
+        - discount_percent: an instant discount off the bill at the till, in percent (10 for 10%).
+        - cashback_percent: a cashback rate in percent (15 for 15%), paid back after the purchase.
+        - points and per_thb: the points earned for an amount spent, as stated ("3 คะแนน ทุก 25 บาท" is points 3, per_thb 25).
+        - times_base: a multiple of the card's everyday rate, when that is all the bank states (x3, 3 เท่า); the total multiple, everyday rate included ("1 เท่าปกติ + 2 เท่าพิเศษ" is 3). When the bank also states the points per amount, fill points and per_thb instead.
+        - fixed_thb: a fixed amount in baht (a 100 baht discount, a 2,000 baht credit). It is not a rate.
+        A gift (a free dish, a coupon) has none of these: leave them all null and say what it is in title_th and note_th.
+        points_program is the short name of the points paid (for example "The 1", "UOB", "PointX"); null for cashback.
+        redeems_points is true when the cardholder gets the reward by redeeming points (แลกคะแนน for cashback credit or a discount), false when the spend itself earns it.
+        new_cardholder_offer is true for an offer to people who apply for a new card (a sign-up or welcome gift or credit).
+        Caps: copy each cap as stated. cap_reward_thb is the most reward in baht in one cap period; cap_spend_thb is the most spend counted, in baht. Leave a cap stated in points null. Rules that share one cap share one cap_group name. When each shop has the cap on its own (per shop, per merchant), set cap_per_shop to true and give one shop's cap. State the cap and its period in details_md.
+        One benefit is one rule: when several pages state the same benefit (the card's benefits page and a campaign page), return it once, with the campaign's dates when they are stated. A bonus with its own condition, such as a birthday-month rate, is a rule of its own.
 
         For each rule: valid_to_th is the end date exactly as written in the findings, including its year, null if not stated; title_th is the promotion's own name as the bank titles it; registration_th is how to register exactly as stated (SMS keyword and number, app, website), null if none; note_th is one short summary line, then each key condition or exclusion on its own line starting with "• "; source is the marker number of the page the rule came from, null if unmarked; details_md is a thorough Thai summary of everything the findings say about this promotion, as Markdown: bold section lines such as **ได้อะไร**, **ร้านที่ร่วม**, **เงื่อนไข**, **ลงทะเบียน**, **ได้รับเมื่อไร**, **ข้อยกเว้น**, each followed by lines starting with "• ", with amounts and dates in **bold**, only sections the findings support, and the [n] markers kept after the facts they support.
 
         Return ONLY the JSON, with no markdown and no other text, in exactly this shape:
-        {"statement_day": int|null, "point_value_thb": number|null, "rules": [{"kind":"base|promo|info","spend_category":"dining|grocery|online|fuel|travel|transport|entertainment|departmentStore|overseas|other","merchants":[string],"reward_type":"cashback_percent|points_per_thb|null","reward_value":number|null,"points_program":string|null,"stacks_on_base":bool,"min_spend_per_txn":number|null,"cap_group":string|null,"cap_thb":number|null,"cap_per_shop":bool,"valid_from":"yyyy-MM-dd"|null,"valid_to":"yyyy-MM-dd"|null,"valid_to_th":string|null,"requires_registration":bool,"title_th":string|null,"registration_th":string|null,"note_th":string,"details_md":string|null,"source":int|null}]}
+        {"statement_day": int|null, "point_value_thb": number|null, "rules": [{"kind":"base|promo|info","spend_category":"dining|grocery|online|fuel|travel|transport|entertainment|departmentStore|overseas|other","merchants":[string],"discount_percent":number|null,"cashback_percent":number|null,"points":number|null,"per_thb":number|null,"times_base":number|null,"fixed_thb":number|null,"points_program":string|null,"redeems_points":bool,"new_cardholder_offer":bool,"stacks_on_base":bool,"min_spend_per_txn":number|null,"cap_group":string|null,"cap_reward_thb":number|null,"cap_spend_thb":number|null,"cap_per_shop":bool,"valid_from":"yyyy-MM-dd"|null,"valid_to":"yyyy-MM-dd"|null,"valid_to_th":string|null,"requires_registration":bool,"title_th":string|null,"registration_th":string|null,"note_th":string,"details_md":string|null,"source":int|null}]}
         """
         return p
     }
@@ -292,13 +306,19 @@ final class CardPromoService {
         var kind: String?
         var spend_category: String?
         var merchants: [String]?
-        var reward_type: String?
-        var reward_value: Double?
+        var discount_percent: Double?
+        var cashback_percent: Double?
+        var points: Double?
+        var per_thb: Double?
+        var times_base: Double?
         var points_program: String?
+        var redeems_points: Bool?
+        var new_cardholder_offer: Bool?
         var stacks_on_base: Bool?
         var min_spend_per_txn: Double?
         var cap_group: String?
-        var cap_thb: Double?
+        var cap_reward_thb: Double?
+        var cap_spend_thb: Double?
         var cap_per_shop: Bool?
         var valid_from: String?
         var valid_to: String?
@@ -326,9 +346,37 @@ final class CardPromoService {
         return cal.date(byAdding: .year, value: -543, to: d)
     }
 
+    /// The rate a rule pays, from the reward as the bank states it; `broken` when a stated number is not positive.
+    /// A percent over 100 is an amount put in the rate field (a 2,000 baht credit read as 2000%): no rate.
+    /// `times_base` scales `everyday`, the card's everyday rate.
+    private static func reward(_ raw: RawRule, everyday: Reward?) -> (reward: Reward?, broken: Bool) {
+        if let percent = raw.discount_percent {
+            return (percent > 0 && percent <= 100 ? .discountPercent(percent) : nil, percent <= 0)
+        }
+        if let percent = raw.cashback_percent {
+            return (percent > 0 && percent <= 100 ? .cashbackPercent(percent) : nil, percent <= 0)
+        }
+        if let points = raw.points {
+            let per = raw.per_thb ?? 1
+            return (points > 0 && per > 0 ? .pointsPerTHB(points / per) : nil, points <= 0 || per <= 0)
+        }
+        if let times = raw.times_base {
+            guard times > 0 else { return (nil, true) }
+            switch everyday {
+            case .cashbackPercent(let v)?: return (.cashbackPercent(v * times), false)
+            case .pointsPerTHB(let v)?: return (.pointsPerTHB(v * times), false)
+            case .discountPercent(let v)?: return (.discountPercent(v * times), false)
+            case nil: return (nil, false)
+            }
+        }
+        return (nil, false)
+    }
+
     /// `sourceURIs` are the grounding pages in order; a rule's `source` marker number picks one.
     /// `readPages` are the marker numbers of the pages whose text the conversion was given.
-    static func parse(_ text: String, cardId: UUID, month: Date, sourceURIs: [String] = [], readPages: Set<Int> = []) throws -> PromoFetch {
+    /// `everyday` is the card's stored everyday rate, for a reward stated as a multiple of it; one in this fetch wins.
+    static func parse(_ text: String, cardId: UUID, month: Date, sourceURIs: [String] = [], readPages: Set<Int> = [],
+                      everyday: Reward? = nil) throws -> PromoFetch {
         let clean = stripBadUnicodeEscapes(text)
             .replacingOccurrences(of: "```json", with: "")
             .replacingOccurrences(of: "```", with: "")
@@ -358,7 +406,11 @@ final class CardPromoService {
         let token = UUID().uuidString
         var nameOnly: [(index: Int, gid: String)] = []
 
-        for raw in payload.rules ?? [] {
+        let fetchedEveryday = (payload.rules ?? []).first {
+            $0.kind == "base" && ($0.spend_category ?? "other") == "other" && ($0.merchants ?? []).isEmpty && $0.times_base == nil
+        }.flatMap { reward($0, everyday: nil).reward }
+
+        for raw in payload.rules ?? [] where raw.new_cardholder_offer != true {
             var rule = CardRule(
                 cardId: cardId,
                 kind: RuleKind(rawValue: raw.kind ?? "") ?? .info,
@@ -373,17 +425,14 @@ final class CardPromoService {
             rule.merchants = (raw.merchants ?? [])
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
-            if let value = raw.reward_value, value > 0 {
-                switch raw.reward_type {
-                case "cashback_percent": rule.reward = .cashbackPercent(value)
-                case "points_per_thb": rule.reward = .pointsPerTHB(value)
-                default: break
-                }
-            }
+            let (reward, broken) = Self.reward(raw, everyday: fetchedEveryday ?? everyday)
+            rule.reward = reward
+            rule.redeemsPoints = raw.redeems_points
             rule.pointsProgram = raw.points_program
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .flatMap { $0.isEmpty ? nil : $0 }
-            rule.stacksOnBase = raw.stacks_on_base ?? false
+            // A multiple of the everyday rate already counts it.
+            rule.stacksOnBase = raw.times_base == nil && raw.stacks_on_base == true
             rule.minSpendPerTxn = raw.min_spend_per_txn.flatMap { $0 > 0 ? $0 : nil }
             rule.validFrom = raw.valid_from.flatMap { Self.ceDate($0, df) }
             rule.validTo = raw.valid_to.flatMap { Self.ceDate($0, df) }
@@ -397,9 +446,9 @@ final class CardPromoService {
                     guard let n = raw.source, readPages.contains(n) else { continue }
                 }
             }
-            // A promo that states no rate (a fixed discount, a monthly spend target) is shown, not ranked.
-            // One with a broken rate (0, or a type without a value) stays a promo and is dropped as before.
-            if rule.kind == .promo && raw.reward_type == nil && raw.reward_value == nil { rule.kind = .info }
+            // A promo with no rate to rank (a fixed amount, a monthly spend target, a multiple of an unknown
+            // everyday rate) is shown, not ranked. One with a broken rate stays a promo and is dropped as before.
+            if rule.kind == .promo && reward == nil && !broken { rule.kind = .info }
             rule.requiresRegistration = raw.requires_registration ?? false
             rule.note = raw.note_th ?? ""
             rule.title = Self.nonBlank(raw.title_th)
@@ -413,7 +462,14 @@ final class CardPromoService {
 
             // A cap that each shop has on its own: one rule per shop, each with its own cap group.
             var copies = [rule]
-            if raw.cap_per_shop == true, rule.merchants.count > 1, (raw.cap_thb ?? 0) > 0 {
+            // A cap on the spend counted is a cashback or discount cap of that spend at the rate; a points rule has none from it.
+            var spendCap: Double?
+            switch reward {
+            case .cashbackPercent(let percent)?, .discountPercent(let percent)?: spendCap = raw.cap_spend_thb.map { $0 * percent / 100 }
+            default: break
+            }
+            let cap = raw.cap_reward_thb ?? spendCap
+            if raw.cap_per_shop == true, rule.merchants.count > 1, (cap ?? 0) > 0 {
                 copies = rule.merchants.enumerated().map { i, merchant in
                     var copy = rule
                     if i > 0 { copy.id = UUID() }
@@ -424,7 +480,7 @@ final class CardPromoService {
                 if unknownKinds.contains(rule.id) { unknownKinds.formUnion(copies.map(\.id)) }
             }
             for var copy in copies {
-                if let cap = raw.cap_thb, cap > 0 {
+                if let cap, cap > 0 {
                     let named = copies.count > 1 ? nil : raw.cap_group.flatMap { $0.isEmpty ? nil : $0 }
                     let gid = "\(cardId.uuidString):\(token):\(named ?? copy.id.uuidString)"
                     copy.capGroupId = gid
@@ -462,7 +518,8 @@ final class CardPromoService {
         if rule.kind != .info {
             switch rule.reward {
             case nil: return "ต้องแก้ไข: ไม่มีอัตรารางวัล"
-            case .cashbackPercent(let v)?, .pointsPerTHB(let v)?: if v <= 0 { return "ต้องแก้ไข: ไม่มีอัตรารางวัล" }
+            case .cashbackPercent(let v)?, .pointsPerTHB(let v)?, .discountPercent(let v)?:
+                if v <= 0 { return "ต้องแก้ไข: ไม่มีอัตรารางวัล" }
             }
         }
         if unknownCategory { return "ต้องแก้ไข: หมวดไม่รู้จัก" }

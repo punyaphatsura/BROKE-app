@@ -9,7 +9,7 @@ import Combine
 /// Runs the automatic monthly promo fetch and manual refreshes, one card at a time.
 @MainActor final class PromoRefresher: ObservableObject {
     enum CardRunState: Equatable { case loading, done(count: Int), failed(String) }
-    typealias FetchClosure = (_ card: CreditCard, _ includeBase: Bool, _ month: Date) async throws -> PromoFetch
+    typealias FetchClosure = (_ card: CreditCard, _ includeBase: Bool, _ everyday: Reward?, _ month: Date) async throws -> PromoFetch
 
     @Published private(set) var states: [UUID: CardRunState] = [:]
     @Published private(set) var isRunning = false
@@ -26,7 +26,7 @@ import Combine
 
     init(cardStore: CardStore,
          autoFetchDisabled: Bool = PromoRefresher.defaultAutoFetchDisabled,
-         fetch: @escaping FetchClosure = { try await CardPromoService().fetch(card: $0, includeBase: $1, month: $2) }) {
+         fetch: @escaping FetchClosure = { try await CardPromoService().fetch(card: $0, includeBase: $1, everyday: $2, month: $3) }) {
         self.cardStore = cardStore
         self.autoFetchDisabled = autoFetchDisabled
         self.fetch = fetch
@@ -66,11 +66,13 @@ import Combine
         for card in cards { states[card.id] = .loading }
         let day = CardStore.dayKey(now)
         for (index, card) in cards.enumerated() {
-            let includeBase = !cardStore.approvedRules.contains { $0.cardId == card.id && $0.kind == .base }
+            let base = cardStore.approvedRules.filter { $0.cardId == card.id && $0.kind == .base }
+            let includeBase = base.isEmpty
+            let everyday = base.first { $0.spendCategory == .other && $0.merchants.isEmpty }?.reward
             // Stamp first so a killed app does not bill the same card again on relaunch.
             if automatic { cardStore.markAttempted([card.id], day: day) }
             do {
-                let result = try await fetch(card, includeBase, now)
+                let result = try await fetch(card, includeBase, everyday, now)
                 cardStore.applyFetch(result, month: CardStore.monthKey(now), now: now)
                 states[card.id] = .done(count: cardStore.listedRules(for: card.id, on: now).count)
             } catch {

@@ -110,6 +110,8 @@ struct CreditCard: Identifiable, Codable, Equatable {
 enum Reward: Codable, Equatable {
     case cashbackPercent(Double)
     case pointsPerTHB(Double)
+    /// Percent off the bill at the till.
+    case discountPercent(Double)
 }
 
 enum RuleKind: String, Codable { case base, promo, info }
@@ -139,6 +141,9 @@ struct CardRule: Identifiable, Codable, Equatable {
     var validFrom: Date?
     var validTo: Date?
     var requiresRegistration: Bool = false
+    /// true: the reward is had by redeeming points (points for cashback credit), not earned by the spend.
+    /// nil on rules fetched before this was asked.
+    var redeemsPoints: Bool?
     var note: String = ""
     /// The promo's own name, as the bank titles it.
     var title: String?

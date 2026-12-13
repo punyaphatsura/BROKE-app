@@ -56,6 +56,7 @@ struct PromoLine: Equatable {
         } else {
             place = rule.spendCategory.thaiName
         }
+        if rule.redeemsPoints == true { pieces.append("ต้องแลกคะแนน") }
         if rule.stacksOnBase { pieces.append("บวกจากปกติ") }
         if let min = rule.minSpendPerTxn { pieces.append("ขั้นต่ำ \(CardFormat.baht(min))/ครั้ง") }
         if let id = rule.capGroupId, let cap = capGroups.first(where: { $0.id == id }) {
@@ -80,6 +81,8 @@ struct PromoLine: Equatable {
         case .pointsPerTHB(let v)?:
             let p = points(v)
             return Amount(value: p.value, per: [rule.pointsProgram, p.per].compactMap { $0 }.joined(separator: " "))
+        case .discountPercent(let v)?:
+            return Amount(value: "\(CardFormat.num(v))%", per: "ส่วนลด")
         case nil:
             return nil
         }
@@ -101,6 +104,7 @@ struct PromoLine: Equatable {
         var parts: [String] = []
         switch base?.reward {
         case .cashbackPercent?: parts.append("เงินคืน")
+        case .discountPercent?: parts.append("ส่วนลด")
         case .pointsPerTHB?: parts.append(["สะสมแต้ม", base?.pointsProgram].compactMap { $0 }.joined(separator: " "))
         case nil: break
         }

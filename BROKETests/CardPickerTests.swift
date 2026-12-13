@@ -102,7 +102,7 @@ struct CardPickerTests {
         #expect(CardPicker.state(tops) == .object(["shop": .object(["name": .string("Tops"), "kind": .string("ซูเปอร์มาร์เก็ต")])]))
     }
 
-    // MARK: - Perks: a gift at a named shop, shown on its card's row, never ranked
+    // MARK: - Perks: a gift at a named shop, ranked after promo cashback and before promo points
 
     private var crownDish: CardRule {
         var r = CardRule(cardId: pickJcb.id, kind: .info, spendCategory: .dining, merchants: ["ISSHIN", "KAPPO YUME"], reward: nil)
@@ -120,13 +120,18 @@ struct CardPickerTests {
         #expect(qs[CardPicker.merchantId(categoryPerk)] == nil)
     }
 
-    @Test func pick_attachesASurePerkToItsCard_withoutRankingIt() {
+    @Test func pick_ranksASureGiftAbovePromoPoints_andAttachesItToItsCard() {
         let perk = crownDish
-        let p = pick(topsRules + [perk], answers: [CardPicker.merchantId(perk): 0.95, CardPicker.merchantId(topsRules[2]): 0.98])
+        let answers = [CardPicker.merchantId(perk): 0.95, CardPicker.merchantId(topsRules[2]): 0.98]
+        let p = pick(topsRules + [perk], answers: answers, amount: 1600)
         #expect(p.perks[jcb.id] == perk)
         #expect(p.perks.count == 1)
-        #expect(p.top?.card == pref)
-        #expect(!([p.top].compactMap { $0 } + p.others).contains { $0.rule == perk })
+        #expect(p.top?.rule == perk)
+        #expect(p.others.first?.rule == topsRules[2])
+        // Without a bill the gift's minimum is unsure, so it waits below the sure options.
+        let unsure = pick(topsRules + [perk], answers: answers)
+        #expect(unsure.top?.rule == topsRules[2])
+        #expect(unsure.others.last?.rule == perk)
     }
 
     @Test func pick_leavesOutUnsureHiddenAndExpiredPerks() {
@@ -143,7 +148,8 @@ struct CardPickerTests {
 
     @Test func detailRule_isThePerk_whenTheCardOnlyMatchesOnItsEverydayRate() throws {
         let perk = crownDish
-        let p = pick(topsRules + [perk], answers: [CardPicker.merchantId(perk): 0.95, CardPicker.merchantId(topsRules[2]): 0.98])
+        let p = pick(topsRules + [perk], answers: [CardPicker.merchantId(perk): 0.95, CardPicker.merchantId(topsRules[2]): 0.98],
+                     amount: 300)
         let jcbOption = try #require(p.others.first { $0.card == jcb })
         #expect(jcbOption.tier == .everyday)
         #expect(p.detailRule(for: jcbOption) == perk)
@@ -156,16 +162,62 @@ struct CardPickerTests {
         #expect(p.top?.card == pref)
         #expect(p.top?.rule == topsRules[2])
         #expect(p.top?.tier == .merchant)
-        #expect(p.others.map(\.card.name) == ["CardX JCB", "UOB One"])
+        #expect(p.others.map(\.card.name) == ["UOB One", "CardX JCB"])
         #expect(p.others.allSatisfy { $0.tier == .everyday && $0.isSure })
     }
 
     @Test func maybeAnswerListedAfterSureOnes_neverOnTop() {
         let p = pick(topsRules, answers: [CardPicker.merchantId(topsRules[2]): 0.5])
-        #expect(p.top?.card == jcb)
+        #expect(p.top?.card == one)
         #expect(p.others.last?.rule == topsRules[2])
         #expect(p.others.last?.isSure == false)
         #expect(!p.others.contains { $0.card == pref && $0.isSure && $0.tier == .merchant })
+    }
+
+    @Test func redemptionPromo_listedLast_belowUnsureOptions_neverOnTop() {
+        var friday = rule(one, .promo, .entertainment, .cashbackPercent(50))
+        friday.redeemsPoints = true
+        let p = pick(topsRules + [friday], answers: [CardPicker.categoryId(.entertainment): 0.95,
+                                                     CardPicker.merchantId(topsRules[2]): 0.5])
+        #expect(p.top?.card == one)
+        #expect(p.top?.rule.kind == .base)
+        #expect(p.others.last?.rule == friday)
+        #expect(p.others.dropLast().last?.rule == topsRules[2])
+    }
+
+    @Test func pick_ordersDiscount_promoCashback_gift_promoPoints_everydayCashback_everydayPoints() {
+        let cards: [CreditCard] = (1...6).map { var c = CreditCard(name: "C\($0)", searchName: "c\($0)"); c.pointValueTHB = 1; return c }
+        let discount = CardRule(cardId: cards[5].id, kind: .promo, spendCategory: .grocery, merchants: ["Tops"], reward: .discountPercent(1))
+        let promoPoints = CardRule(cardId: cards[2].id, kind: .promo, spendCategory: .grocery, merchants: ["Tops"], reward: .pointsPerTHB(0.1))
+        var gift = CardRule(cardId: cards[3].id, kind: .info, spendCategory: .grocery, merchants: ["Tops"], reward: nil)
+        gift.title = "ถุงผ้า"
+        let rules = [
+            CardRule(cardId: cards[0].id, kind: .base, spendCategory: .other, reward: .pointsPerTHB(0.05)),
+            CardRule(cardId: cards[1].id, kind: .base, spendCategory: .other, reward: .cashbackPercent(1)),
+            promoPoints, gift,
+            CardRule(cardId: cards[4].id, kind: .promo, spendCategory: .grocery, reward: .cashbackPercent(2)),
+            discount,
+        ]
+        let answers = [CardPicker.merchantId(discount): 0.9, CardPicker.merchantId(promoPoints): 0.9,
+                       CardPicker.merchantId(gift): 0.9, CardPicker.categoryId(.grocery): 0.9]
+        let p = CardPicker.pick(shop: tops, answers: answers, cards: cards, rules: rules, capGroups: [], usage: noUsage,
+                                pinnedCardId: nil, date: now)
+        #expect(([p.top].compactMap { $0 } + p.others).map(\.card.name) == ["C6", "C5", "C4", "C3", "C2", "C1"])
+    }
+
+    @Test func pick_withinAKind_higherRateFirst_thenTheLowerCapFirst() {
+        let cards: [CreditCard] = (1...4).map { CreditCard(name: "C\($0)", searchName: "c\($0)") }
+        func cashback(_ i: Int, _ percent: Double, cap: String? = nil) -> CardRule {
+            var r = CardRule(cardId: cards[i].id, kind: .promo, spendCategory: .grocery, merchants: ["Tops"], reward: .cashbackPercent(percent))
+            r.capGroupId = cap
+            return r
+        }
+        let rules = [cashback(0, 5, cap: "a"), cashback(1, 5), cashback(2, 5, cap: "b"), cashback(3, 10)]
+        let groups = [CapGroup(id: "a", cardId: cards[0].id, rewardCapTHB: 100), CapGroup(id: "b", cardId: cards[2].id, rewardCapTHB: 300)]
+        let answers = Dictionary(uniqueKeysWithValues: rules.map { (CardPicker.merchantId($0), 0.9) })
+        let p = CardPicker.pick(shop: tops, answers: answers, cards: cards, rules: rules, capGroups: groups, usage: noUsage,
+                                pinnedCardId: nil, date: now)
+        #expect(([p.top].compactMap { $0 } + p.others).map(\.card.name) == ["C4", "C1", "C3", "C2"])
     }
 
     @Test func noAnswer_promoDropped() {
@@ -297,7 +349,7 @@ struct CardPickerTests {
     @Test func minSpendPromo_withoutAmount_isMaybe_notOnTop() {
         let rules = minSpendTops
         let p = pick(rules, answers: [CardPicker.merchantId(rules[2]): 0.98])
-        #expect(p.top?.card == jcb)
+        #expect(p.top?.card == one)
         #expect(p.others.last?.rule == rules[2])
         #expect(p.others.last?.isSure == false)
     }
