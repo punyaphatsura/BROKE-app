@@ -146,15 +146,25 @@ final class CardStore: ObservableObject {
             return calendar.startOfDay(for: to) < today
         }
         // Duplicates are judged against stored rules plus what this fetch already added, keeping the first.
+        // A stored promo fetched again takes the new terms but keeps its id and the owner's hide choice.
         var added: [CardRule] = []
+        var replaced: [CardRule] = []
         var keptBaseIds = Set<UUID>()
         for var rule in fetch.rules where rule.cardId == cardId {
             if CardPromoService.validationIssue(rule,
                                                 unknownCategory: fetch.unknownCategoryRuleIds.contains(rule.id),
                                                 unknownKind: fetch.unknownKindRuleIds.contains(rule.id)) != nil { continue }
-            let dups = duplicates(of: rule, among: rules + added, calendar: calendar)
-            if !dups.isEmpty {
-                if rule.kind == .base { keptBaseIds.formUnion(dups.map(\.id)) }
+            if !duplicates(of: rule, among: added + replaced, calendar: calendar).isEmpty { continue }
+            let dups = duplicates(of: rule, among: rules, calendar: calendar)
+            if rule.kind == .base, !dups.isEmpty {
+                keptBaseIds.formUnion(dups.map(\.id))
+                continue
+            }
+            if let old = dups.first, let i = rules.firstIndex(where: { $0.id == old.id }) {
+                rule.id = old.id
+                rule.status = old.status
+                rules[i] = rule
+                replaced.append(rule)
                 continue
             }
             rule.status = .approved
@@ -164,7 +174,7 @@ final class CardStore: ObservableObject {
             rules.removeAll { $0.cardId == cardId && $0.kind == .base && $0.status == .approved && !keptBaseIds.contains($0.id) }
         }
         rules.append(contentsOf: added)
-        for group in fetch.capGroups where group.cardId == cardId && added.contains(where: { $0.capGroupId == group.id }) {
+        for group in fetch.capGroups where group.cardId == cardId && (added + replaced).contains(where: { $0.capGroupId == group.id }) {
             if let i = capGroups.firstIndex(where: { $0.id == group.id }) { capGroups[i] = group } else { capGroups.append(group) }
         }
         if let i = cards.firstIndex(where: { $0.id == cardId }) {

@@ -181,6 +181,50 @@ struct CardStoreTests {
         #expect(store.rules.map(\.id) == [first.id])
     }
 
+    @Test func applyFetch_duplicateOfApproved_takesTheNewTerms() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        var existing = rule(a, .promo, .dining, merchants: ["MK"], validTo: tomorrow)
+        existing.note = "old"
+        store.rules = [existing]
+        var dup = rule(a, .promo, .dining, merchants: ["mk"], validTo: tomorrow)
+        dup.title = "MK Super Deal"
+        dup.details = "**ได้อะไร**\n• new"
+        dup.reward = .cashbackPercent(23)
+        store.applyFetch(fetch(a, [dup]), month: "2026-12", now: now)
+        #expect(store.rules.count == 1)
+        #expect(store.rules[0].id == existing.id)
+        #expect(store.rules[0].title == "MK Super Deal")
+        #expect(store.rules[0].details == "**ได้อะไร**\n• new")
+        #expect(store.rules[0].reward == .cashbackPercent(23))
+        #expect(store.rules[0].status == .approved)
+    }
+
+    @Test func applyFetch_duplicateOfHidden_takesNewTermsButStaysHidden() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let h = rule(a, .promo, .dining, merchants: ["Grab"], validTo: tomorrow, status: .hidden)
+        store.rules = [h]
+        var dup = rule(a, .promo, .dining, merchants: ["grab"], validTo: tomorrow)
+        dup.title = "Grab Deal"
+        store.applyFetch(fetch(a, [dup]), month: "2026-12", now: now)
+        #expect(store.rules.count == 1)
+        #expect(store.rules[0].id == h.id)
+        #expect(store.rules[0].title == "Grab Deal")
+        #expect(store.rules[0].status == .hidden)
+    }
+
+    @Test func applyFetch_replacedRuleKeepsItsNewCapGroup() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        store.rules = [rule(a, .promo, .dining, merchants: ["MK"], validTo: tomorrow)]
+        let dup = rule(a, .promo, .dining, merchants: ["MK"], validTo: tomorrow, cap: "g1")
+        let group = CapGroup(id: "g1", cardId: a, rewardCapTHB: 300)
+        store.applyFetch(fetch(a, [dup], groups: [group]), month: "2026-12", now: now)
+        #expect(store.rules[0].capGroupId == "g1")
+        #expect(store.capGroups.contains { $0.id == "g1" })
+    }
+
     @Test func applyFetch_duplicateOfHidden_staysHidden() {
         let (store, _, _) = makeStore()
         let a = store.cards[0].id
