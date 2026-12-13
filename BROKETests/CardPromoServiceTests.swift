@@ -48,7 +48,7 @@ struct CardPromoServiceTests {
 
     @Test func parse_capWithoutGroup_getsOwnGroup() throws {
         let json = """
-        {"rules":[{"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"fuel","merchants":[],"points":2,"cap_reward_thb":500}]}
+        {"rules":[{"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"fuel","merchants":[],"points":2,"per_thb":1,"cap_reward_thb":500}]}
         """
         let f = try CardPromoService.parse(json, cardId: cardId, month: month)
         let r = f.rules[0]
@@ -137,9 +137,17 @@ struct CardPromoServiceTests {
 
     @Test func parse_pointsAreDividedByTheAmountTheyAreEarnedFor() throws {
         #expect(try promo(#""points":3,"per_thb":25"#).reward == .pointsPerTHB(0.12))
-        #expect(try promo(#""points":2"#).reward == .pointsPerTHB(2))
+        #expect(try promo(#""points":2,"per_thb":1"#).reward == .pointsPerTHB(2))
         #expect(try promo(#""discount_percent":10"#).reward == .discountPercent(10))
         #expect(try promo(#""discount_percent":150"#).kind == .info)
+    }
+
+    @Test func parse_pointsWithNoAmountSpent_areAMultipleOfTheEverydayRate() throws {
+        // "สูงสุด X5" read as points 5: five times 1 point per 25 baht, not 5 points a baht.
+        let birthday = try promo(#""points":5"#, everyday: .pointsPerTHB(1.0 / 25))
+        guard case .pointsPerTHB(let v)? = birthday.reward else { Issue.record("no points rate"); return }
+        #expect(abs(v - 0.2) < 1e-9)
+        #expect(try promo(#""points":5"#).kind == .info)
     }
 
     @Test func parse_aMultipleScalesTheStoredEverydayRate_elseTheOneInThisFetch() throws {
@@ -232,6 +240,9 @@ struct CardPromoServiceTests {
 
     @Test func prompt_statesRewardUnits() {
         let p = CardPromoService.prompt(searchName: "X", includeBase: false, month: Date())
+        #expect(p.contains("\"สูงสุด X5\" is times_base 5, never points"))
+        #expect(p.contains("merchants holds shop or brand names only"))
+        #expect(p.contains("\"card_page\": int|null"))
         #expect(p.contains("15 for 15%"))
         #expect(p.contains("is points 3, per_thb 25"))
     }
@@ -481,6 +492,17 @@ struct CardPromoServiceTests {
         let section = CardPromoService.pagesSection(pages, budget: 9, first: [3])
         #expect(section.text == "[3] https://bank\nCARD\n\n[1] https://a\nAAAA")
         #expect(section.numbers == [1, 3])
+    }
+
+    @Test func parse_theCardsOwnPage_isTakenOnlyFromAPageReadThisFetch() throws {
+        let uris = ["https://news/a", "https://bank/card"]
+        func page(_ json: String, read: Set<Int>) throws -> String? {
+            try CardPromoService.parse(json, cardId: cardId, month: month, sourceURIs: uris, readPages: read).cardPage
+        }
+        #expect(try page(#"{"card_page":2,"rules":[]}"#, read: [2]) == "https://bank/card")
+        #expect(try page(#"{"card_page":2,"rules":[]}"#, read: [1]) == nil)
+        #expect(try page(#"{"card_page":3,"rules":[]}"#, read: [3]) == nil)
+        #expect(try page(#"{"rules":[]}"#, read: [2]) == nil)
     }
 
     @Test func conversionPrompt_namesTheCardsOwnPages_onlyWhenRead() {

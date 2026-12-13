@@ -146,6 +146,19 @@ struct CardStoreTests {
         #expect(CardStore(defaults: defaults).rules.count == 2)
     }
 
+    @Test func applyFetch_keepsTheCardsOwnPage_untilAFetchFindsAnother() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        var found = fetch(a)
+        found.cardPage = "https://bank/card"
+        store.applyFetch(found, month: "2026-12", now: now)
+        store.applyFetch(fetch(a), month: "2026-12", now: now)
+        #expect(store.cards[0].pageURL == "https://bank/card")
+        found.cardPage = "https://bank/card-new"
+        store.applyFetch(found, month: "2026-12", now: now)
+        #expect(store.cards[0].pageURL == "https://bank/card-new")
+    }
+
     @Test func applyFetch_replacesExistingGroupWithSameId() {
         let (store, _, _) = makeStore()
         let a = store.cards[0].id

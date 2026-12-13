@@ -230,6 +230,17 @@ struct PromoRefresherTests {
         #expect(stub.cardPagesSeen[store.cards[1].id] == [])
     }
 
+    @Test func cardPages_startWithTheCardsOwnPage() {
+        var card = CreditCard(name: "A", searchName: "A")
+        card.pageURL = "https://bank/card"
+        var rule = CardRule(cardId: card.id, kind: .base, spendCategory: .other, reward: .cashbackPercent(1))
+        rule.sourceURL = "https://bank/benefits"
+        var copy = rule
+        copy.sourceURL = "https://bank/card"
+        let third = { var r = rule; r.sourceURL = "https://bank/third"; return r }()
+        #expect(PromoRefresher.cardPages(card, rules: [copy, rule, third]) == ["https://bank/card", "https://bank/benefits"])
+    }
+
     @Test func refreshCost_isActiveCardsTimesCost() {
         let (r, store, _) = make()
         let active = store.cards.filter(\.isActive).count

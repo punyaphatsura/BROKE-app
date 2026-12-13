@@ -55,11 +55,11 @@ import Combine
         await run([card], now: now, automatic: false)
     }
 
-    /// Where the card's base rates and standing benefits (promos with no end date) came from: its own pages on the
-    /// bank's site, since a standing benefit is kept only from one. At most two.
-    static func cardPages(_ cardId: UUID, rules: [CardRule]) -> [String] {
-        var pages: [String] = []
-        for rule in rules where rule.cardId == cardId && (rule.kind == .base || rule.validTo == nil) {
+    /// The card's own pages on the bank's site: the one a fetch named, then where its base rates and standing
+    /// benefits (promos with no end date) came from, since a standing benefit is kept only from one. At most two.
+    static func cardPages(_ card: CreditCard, rules: [CardRule]) -> [String] {
+        var pages = card.pageURL.map { [$0] } ?? []
+        for rule in rules where rule.cardId == card.id && (rule.kind == .base || rule.validTo == nil) {
             if let url = rule.sourceURL, url.hasPrefix("http"), !pages.contains(url) { pages.append(url) }
         }
         return Array(pages.prefix(2))
@@ -80,7 +80,7 @@ import Combine
             let includeBase = base.isEmpty
             let everyday = base.first { $0.spendCategory == .other && $0.merchants.isEmpty }?.reward
             let request = PromoFetchRequest(card: card, includeBase: includeBase, everyday: everyday,
-                                            cardPages: Self.cardPages(card.id, rules: cardStore.rules), month: now)
+                                            cardPages: Self.cardPages(card, rules: cardStore.rules), month: now)
             // Stamp first so a killed app does not bill the same card again on relaunch.
             if automatic { cardStore.markAttempted([card.id], day: day) }
             do {

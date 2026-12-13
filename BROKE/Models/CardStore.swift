@@ -180,6 +180,7 @@ final class CardStore: ObservableObject {
         if let i = cards.firstIndex(where: { $0.id == cardId }) {
             if cards[i].statementDay == nil, let day = fetch.statementDay { cards[i].statementDay = day }
             if cards[i].pointValueTHB == nil, let value = fetch.pointValueTHB { cards[i].pointValueTHB = value }
+            if let page = fetch.cardPage { cards[i].pageURL = page }
         }
         fetchInfo[cardId] = CardFetchInfo(month: month, sources: fetch.sources, searchSuggestionsHTML: fetch.searchSuggestionsHTML)
         save()

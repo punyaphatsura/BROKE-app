@@ -71,6 +71,8 @@ struct CreditCard: Identifiable, Codable, Equatable {
     var catalogId: Int?
     /// The category the cardholder picked with the bank for a "หมวดที่เลือกไว้" reward (CardX Up2Me); nil when none.
     var chosenCategory: SpendCategory?
+    /// The card's own page on the bank's site, as a promo fetch found it; read again on every fetch.
+    var pageURL: String?
 
     /// Trim, lowercase, collapse whitespace runs. Used for every label comparison.
     static func normalize(_ label: String) -> String {
@@ -184,6 +186,8 @@ struct PromoFetch: Equatable {
     var pointValueTHB: Double?
     var sources: [PromoSource]
     var searchSuggestionsHTML: String?
+    /// The card's own page on the bank's site, when the model named one among the pages read in full.
+    var cardPage: String?
     /// Rules whose `spend_category` was unknown and mapped to `.other`; the review screen flags them.
     var unknownCategoryRuleIds: Set<UUID> = []
     /// Rules whose `kind` was unknown and mapped to `.info`.
