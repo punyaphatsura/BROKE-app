@@ -323,6 +323,33 @@ struct CardStoreTests {
         #expect(CardStore(defaults: defaults).fetchInfo[a] == CardFetchInfo(month: "2026-12", sources: sources, searchSuggestionsHTML: "<div/>"))
     }
 
+    @Test func applyFetch_replacesTheCardsCampaigns_keepsStandingBenefitsAndHiddenOnes() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id, b = store.cards[1].id
+        let oldCampaign = rule(a, .promo, .dining, merchants: ["MK"], validTo: tomorrow)
+        let oldInfo = rule(a, .info, .travel, validTo: tomorrow)
+        let standing = rule(a, .promo, .other, validTo: nil)
+        let hidden = rule(a, .promo, .fuel, validTo: tomorrow, status: .hidden)
+        let base = rule(a, .base, .other)
+        let otherCard = rule(b, .promo, .dining, validTo: tomorrow)
+        var refetched = rule(a, .promo, .online, merchants: ["Grab"], validTo: tomorrow)
+        store.rules = [oldCampaign, oldInfo, standing, hidden, base, otherCard, refetched]
+        refetched.id = UUID()
+        let fresh = rule(a, .promo, .grocery, validTo: tomorrow)
+        store.applyFetch(fetch(a, [refetched, fresh]), month: "2026-12", now: now)
+        #expect(Set(store.rules.map(\.id)) == [standing.id, hidden.id, base.id, otherCard.id, store.rules.first { $0.merchants == ["Grab"] }!.id, fresh.id])
+        #expect(!store.rules.contains { $0.id == oldCampaign.id || $0.id == oldInfo.id })
+    }
+
+    @Test func applyFetch_withNoCampaignAtAll_keepsTheOldOnes() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        let campaign = rule(a, .promo, .dining, validTo: tomorrow)
+        store.rules = [campaign]
+        store.applyFetch(fetch(a, [rule(a, .promo, .other, validTo: nil)]), month: "2026-12", now: now)
+        #expect(store.rules.contains { $0.id == campaign.id })
+    }
+
     @Test func applyFetch_emptyFetch_stampsMonth_keepsValidRules() {
         let (store, _, _) = makeStore()
         let a = store.cards[0].id

@@ -186,6 +186,15 @@ final class CardStore: ObservableObject {
         if added.contains(where: { $0.kind == .base }) {
             rules.removeAll { $0.cardId == cardId && $0.kind == .base && $0.status == .approved && !keptBaseIds.contains($0.id) }
         }
+        // A refresh replaces the card's campaigns: one not fetched again is gone. Standing benefits (no end date) stay,
+        // since a fetch often misses them, and so do hidden ones, keeping the owner's choice. A fetch with no campaign
+        // at all keeps them: it found nothing to replace them with.
+        if fetch.rules.contains(where: { $0.cardId == cardId && $0.kind != .base && $0.validTo != nil }) {
+            let fetched = Set((added + replaced).map(\.id))
+            rules.removeAll {
+                $0.cardId == cardId && $0.kind != .base && $0.validTo != nil && $0.status == .approved && !fetched.contains($0.id)
+            }
+        }
         rules.append(contentsOf: added)
         for group in fetch.capGroups where group.cardId == cardId && (added + replaced).contains(where: { $0.capGroupId == group.id }) {
             if let i = capGroups.firstIndex(where: { $0.id == group.id }) { capGroups[i] = group } else { capGroups.append(group) }
