@@ -18,6 +18,9 @@ struct CardsTabView: View {
     @State private var match: ShopMatch?
     /// Jev's answers for `match`; nil until they arrive.
     @State private var answers: [String: Double]?
+    /// The last ask sent to Jev, for the debug view of it.
+    @State private var jevAsk: JevAsk?
+    @State private var isShowingJev = false
     @State private var isAsking = false
     @State private var askError: String?
     /// Bumped when the field is cleared, so a late shop answer is dropped.
@@ -91,6 +94,9 @@ struct CardsTabView: View {
         }
         .sheet(isPresented: $isCorrecting) { categoryPicker }
         .sheet(isPresented: $isPinning) { pinPicker }
+        #if DEBUG
+        .sheet(isPresented: $isShowingJev) { if let jevAsk { JevLogSheet(ask: jevAsk) } }
+        #endif
         .addCardFlow(isPresented: $isAddingCard)
     }
 
@@ -256,6 +262,7 @@ struct CardsTabView: View {
                 guard generation == askGeneration else { return }
                 match = found
                 answers = nil
+                jevAsk = nil
                 if let found { try await judge(found, generation: generation) }
             } catch {
                 guard generation == askGeneration else { return }
@@ -269,9 +276,11 @@ struct CardsTabView: View {
     /// Asks Jev about every merchant and category rule for `shop`. No rules to ask about: no call.
     private func judge(_ shop: ShopMatch, generation: Int) async throws {
         let questions = CardPicker.questions(shop: shop, cards: cardStore.cards, rules: cardStore.rules, date: .now)
-        let result = questions.isEmpty ? [:] : try await JevClient().nouls(state: CardPicker.state(shop), questions: questions)
+        let state = CardPicker.state(shop)
+        let result = questions.isEmpty ? [:] : try await JevClient().nouls(state: state, questions: questions)
         guard generation == askGeneration else { return }
         answers = result
+        jevAsk = JevAsk(state: state, questions: questions, answers: result)
     }
 
     /// Drops the shop result and any ask in flight.
@@ -281,6 +290,7 @@ struct CardsTabView: View {
         amountText = ""
         match = nil
         answers = nil
+        jevAsk = nil
         askError = nil
     }
 
@@ -315,6 +325,12 @@ struct CardsTabView: View {
                     Text("ไม่มีบัตรที่ใช้ได้ที่ร้านนี้").font(.jakarta(14)).foregroundStyle(theme.muted)
                 }
             }
+            #if DEBUG
+            if jevAsk != nil {
+                Button("ดูสิ่งที่ส่งให้ Jev") { isShowingJev = true }
+                    .font(.jakarta(13, .semibold)).foregroundStyle(theme.accentText)
+            }
+            #endif
         }
     }
 
