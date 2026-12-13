@@ -28,7 +28,7 @@ struct PromoLine: Equatable {
     static func perk(_ rule: CardRule, amount: Double?) -> String {
         let firstNote = rule.note.split(separator: "\n").first
             .map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "^•\\s*", with: "", options: .regularExpression) }
-        var text = "ของแถมที่ร้านนี้: " + (rule.title ?? firstNote ?? "")
+        var text = (rule.fixedTHB == nil ? "ของแถมที่ร้านนี้: " : "ส่วนลดที่ร้านนี้: ") + (rule.title ?? firstNote ?? "")
         if let minimum = rule.minSpendPerTxn, minimum > 0 {
             switch amount {
             case nil: text += " · ขั้นต่ำ \(CardFormat.baht(minimum))"
@@ -94,7 +94,7 @@ struct PromoLine: Equatable {
         case .discountPercent(let v)?:
             return Amount(value: "\(CardFormat.num(v))%", per: "ส่วนลด")
         case nil:
-            return nil
+            return rule.fixedTHB.map { Amount(value: CardFormat.baht($0), per: "ส่วนลด") }
         }
     }
 

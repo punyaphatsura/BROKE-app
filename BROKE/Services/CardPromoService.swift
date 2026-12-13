@@ -300,7 +300,7 @@ final class CardPromoService {
         From the findings below, extract the credit card rules for the card "\(searchName)" valid during \(gregorianMonth(month)) in Thailand.
         Kinds:
         - "promo": a time-limited per-transaction cashback % or points rate, often for a merchant or category, with valid_from/valid_to if stated.
-        - "base": the card's standing everyday earn rate.
+        - "base": the card's standing everyday earn rate. Never return it again as a promo on top of itself.
         - "info": anything not expressible as a per-transaction rate, such as monthly spend thresholds, fixed-amount rewards, or tiers on the monthly total (give a clear note_th).
         valid_from/valid_to must use Gregorian (CE) years; subtract 543 from Buddhist-era (พ.ศ.) years.
         """
@@ -352,6 +352,7 @@ final class CardPromoService {
         var points: Double?
         var per_thb: Double?
         var times_base: Double?
+        var fixed_thb: Double?
         var points_program: String?
         var redeems_points: Bool?
         var whole_category: Bool?
@@ -503,6 +504,13 @@ final class CardPromoService {
                 .flatMap { $0.isEmpty ? nil : $0 }
             // A multiple of the everyday rate already counts it.
             rule.stacksOnBase = raw.times_base == nil && raw.stacks_on_base == true
+            if reward == nil, let fixed = raw.fixed_thb, fixed > 0 { rule.fixedTHB = fixed }
+            // The everyday rate returned as a promo on all spending ("หมวดทั่วไป") is the everyday rate, not a bonus on it.
+            if rule.kind == .promo, rule.spendCategory == .other, rule.merchants.isEmpty, rule.weekdays == nil,
+               let reward, reward == (fetchedEveryday ?? everyday) {
+                rule.kind = .base
+                rule.stacksOnBase = false
+            }
             rule.minSpendPerTxn = raw.min_spend_per_txn.flatMap { $0 > 0 ? $0 : nil }
             rule.validFrom = raw.valid_from.flatMap { Self.ceDate($0, df) }
             rule.validTo = raw.valid_to.flatMap { Self.ceDate($0, df) }

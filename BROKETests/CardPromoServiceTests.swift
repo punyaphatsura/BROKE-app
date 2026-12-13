@@ -150,6 +150,27 @@ struct CardPromoServiceTests {
         #expect(try promo(#""points":5"#).kind == .info)
     }
 
+    @Test func parse_aPromoRestatingTheEverydayRate_isTheEverydayRate() throws {
+        // "รับคะแนน POINTX หมวดทั่วไป 1 คะแนนทุก 25 บาท" returned as a promo on top of the base rate it is.
+        let json = """
+        {"rules":[{"kind":"promo","spend_category":"other","merchants":[],"points":1,"per_thb":25,"stacks_on_base":true,"source":1}]}
+        """
+        let r = try CardPromoService.parse(json, cardId: cardId, month: month, sourceURIs: ["https://www.cardx.co.th/card"], readPages: [1],
+                                           everyday: .pointsPerTHB(1.0 / 25)).rules[0]
+        #expect(r.kind == .base)
+        #expect(!r.stacksOnBase)
+        let bonus = try CardPromoService.parse(json.replacingOccurrences(of: #""points":1"#, with: #""points":3"#), cardId: cardId, month: month,
+                                               sourceURIs: ["https://www.cardx.co.th/card"], readPages: [1], everyday: .pointsPerTHB(1.0 / 25)).rules[0]
+        #expect(bonus.kind == .promo)
+    }
+
+    @Test func parse_keepsAFixedAmount() throws {
+        let r = try promo(#""merchants":["Sushiro"],"fixed_thb":100,"min_spend_per_txn":1500"#)
+        #expect(r.kind == .info)
+        #expect(r.fixedTHB == 100)
+        #expect(try promo(#""merchants":["Sushiro"],"cashback_percent":5,"fixed_thb":100"#).fixedTHB == nil)
+    }
+
     @Test func parse_barePointsAreNoMultiple_ofACashbackRate_orForARedemption() throws {
         // "แลก 1,000 คะแนน" read as points 1000 on a 1% cashback card: never 1000% cashback.
         let cashbackCard = try promo(#""points":1000,"redeems_points":true"#, everyday: .cashbackPercent(1))

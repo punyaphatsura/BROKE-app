@@ -40,12 +40,14 @@ enum CardPicker {
         let tier: Tier
         /// false: Jev was unsure (between `no` and `yes`).
         let isSure: Bool
-        /// Rate in percent including a stacked everyday rate; nil for a gift, or points with no value set.
+        /// Rate in percent including a stacked everyday rate, or a fixed amount's share of the bill;
+        /// nil for a gift, a fixed amount with no bill typed, or points with no value set.
         let value: Double?
         /// The rule's cap in baht; nil when uncapped.
         var cap: Double? = nil
 
-        var group: Group { Group(rule) }
+        /// A fixed amount off with the bill known ranks as a discount; with no bill it is a gift.
+        var group: Group { rule.reward == nil && value != nil ? .discount : Group(rule) }
     }
 
     struct Pick: Equatable {
@@ -173,10 +175,10 @@ enum CardPicker {
                 let (tier, p) = judge(rule, card: card, shop: shop, answers: answers)
                 let cap = rule.capGroupId.flatMap { caps[$0] }
                 if let minimum = rule.minSpendPerTxn, minimum > 0 {
-                    guard let amount else { return option(card, rule, tier, min(p, maybe), everydayRate, cap) }
+                    guard let amount else { return option(card, rule, tier, min(p, maybe), everydayRate, cap, amount: nil) }
                     guard amount >= minimum else { return nil }
                 }
-                return option(card, rule, tier, p, everydayRate, cap)
+                return option(card, rule, tier, p, everydayRate, cap, amount: amount)
             }
             let earned = options.filter { $0.rule.redeemsPoints != true }
             let best = sorted(earned.filter(\.isSure)).first
@@ -204,11 +206,13 @@ enum CardPicker {
 
     /// The option for `rule` at probability `p`; nil below `no`.
     private static func option(_ card: CreditCard, _ rule: CardRule, _ tier: Tier, _ p: Double, _ everydayRate: Double?,
-                               _ cap: Double?) -> Option? {
+                               _ cap: Double?, amount: Double?) -> Option? {
         guard p >= no else { return nil }
-        let value = CardRewards.ratePercent(rule, card: card).map {
+        let rate = CardRewards.ratePercent(rule, card: card).map {
             $0 + (rule.kind != .base && rule.stacksOnBase ? everydayRate ?? 0 : 0)
         }
+        let share = rule.fixedTHB.flatMap { fixed in amount.flatMap { $0 > 0 ? fixed / $0 * 100 : nil } }
+        let value = rate ?? share
         return Option(card: card, rule: rule, tier: tier, isSure: p >= yes, value: value, cap: cap)
     }
 

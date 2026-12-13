@@ -140,6 +140,9 @@ struct CardRule: Identifiable, Codable, Equatable {
     /// Name of the points a points reward pays ("The 1", "UOB"); nil for cashback or when unknown.
     var pointsProgram: String?
     var stacksOnBase: Bool = false
+    /// A fixed amount off or back per bill (100 baht off from 1,500), for a rule with no rate: ranked as its share
+    /// of the bill when the amount is known.
+    var fixedTHB: Double?
     var minSpendPerTxn: Double?
     var capGroupId: String?
     var validFrom: Date?

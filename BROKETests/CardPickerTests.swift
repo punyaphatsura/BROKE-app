@@ -209,6 +209,28 @@ struct CardPickerTests {
         #expect(([p.top].compactMap { $0 } + p.others).map(\.card.name) == ["C6", "C5", "C4", "C3", "C2", "C1"])
     }
 
+    @Test func pick_aFixedAmountOff_ranksAsItsShareOfTheBill() {
+        let cards: [CreditCard] = (1...3).map { CreditCard(name: "C\($0)", searchName: "c\($0)") }
+        var hundredOff = CardRule(cardId: cards[0].id, kind: .info, spendCategory: .grocery, merchants: ["Tops"], reward: nil)
+        hundredOff.fixedTHB = 100
+        hundredOff.minSpendPerTxn = 1500
+        let rules = [hundredOff,
+                     CardRule(cardId: cards[1].id, kind: .promo, spendCategory: .grocery, merchants: ["Tops"], reward: .discountPercent(4)),
+                     CardRule(cardId: cards[2].id, kind: .promo, spendCategory: .grocery, merchants: ["Tops"], reward: .discountPercent(6))]
+        let answers = Dictionary(uniqueKeysWithValues: rules.map { (CardPicker.merchantId($0), 0.9) })
+        func order(_ amount: Double?) -> [String] {
+            let p = CardPicker.pick(shop: tops, answers: answers, cards: cards, rules: rules, capGroups: [], usage: noUsage,
+                                    pinnedCardId: nil, amount: amount, date: now)
+            return ([p.top].compactMap { $0 } + p.others).map(\.card.name)
+        }
+        // 100 off 2,000 is 5%: between the 6% and the 4% discounts.
+        #expect(order(2000) == ["C3", "C1", "C2"])
+        let top = CardPicker.pick(shop: tops, answers: answers, cards: cards, rules: rules, capGroups: [], usage: noUsage,
+                                  pinnedCardId: nil, amount: 2000, date: now).others.first
+        #expect(top?.group == .discount)
+        #expect(abs((top?.value ?? 0) - 5) < 1e-9)
+    }
+
     @Test func pick_withinAKind_higherRateFirst_thenTheLowerCapFirst() {
         let cards: [CreditCard] = (1...4).map { CreditCard(name: "C\($0)", searchName: "c\($0)") }
         func cashback(_ i: Int, _ percent: Double, cap: String? = nil) -> CardRule {
