@@ -29,16 +29,20 @@ final class CardPromoService {
                 .map { (end: $0.segment.endIndex, chunks: $0.groundingChunkIndices) }
             let findings = Self.cite(text, supports: supports)
 
+            // Read the pages behind the markers: search snippets miss shop lists and caps the pages spell out.
+            let pages = await Self.load((metadata?.groundingChunks ?? []).map { $0.web?.uri ?? "" })
+            let chunkURIs = pages.map(\.uri)
+
             // Step 2: convert findings to JSON, no tools.
             let converter = ai.generativeModel(
                 modelName: "gemini-2.5-flash",
                 generationConfig: GenerationConfig(responseMIMEType: "application/json"))
             let convResponse = try await converter.generateContent(
-                Self.conversionPrompt(searchName: card.searchName, includeBase: includeBase, month: month, findings: findings))
+                Self.conversionPrompt(searchName: card.searchName, includeBase: includeBase, month: month,
+                                      findings: findings, pages: Self.pagesSection(pages)))
             guard let json = convResponse.text else {
                 throw NSError(domain: "CardPromo", code: 1, userInfo: [NSLocalizedDescriptionKey: "อ่านผลโปรไม่สำเร็จ · ลองอีกครั้ง"])
             }
-            let chunkURIs = await Self.resolve((metadata?.groundingChunks ?? []).map { $0.web?.uri ?? "" })
             var fetch = try Self.parse(json, cardId: card.id, month: month, sourceURIs: chunkURIs)
             fetch.sources = zip(metadata?.groundingChunks ?? [], chunkURIs).compactMap { chunk, uri in
                 guard let web = chunk.web, !uri.isEmpty else { return nil }
@@ -115,22 +119,74 @@ final class CardPromoService {
         return out + ns.substring(from: last)
     }
 
-    /// Grounding gives Google redirect links; follow each once to keep the bank's own page. A link that fails stays as given.
-    static func resolve(_ uris: [String]) async -> [String] {
-        await withTaskGroup(of: (Int, String).self) { group in
+    /// Grounding gives Google redirect links; follow each to the bank's own page and keep its text.
+    /// A link that fails keeps its given address and no text.
+    static func load(_ uris: [String]) async -> [(uri: String, text: String?)] {
+        await withTaskGroup(of: (Int, String, String?).self) { group in
             for (i, uri) in uris.enumerated() {
                 group.addTask {
-                    guard let url = URL(string: uri) else { return (i, uri) }
-                    var request = URLRequest(url: url, timeoutInterval: 8)
-                    request.httpMethod = "HEAD"
-                    let final = try? await URLSession.shared.data(for: request).1.url
-                    return (i, final?.absoluteString ?? uri)
+                    guard let url = URL(string: uri),
+                          let (data, response) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 10))
+                    else { return (i, uri, nil) }
+                    let final = response.url?.absoluteString ?? uri
+                    guard response.mimeType == "text/html", let html = String(data: data, encoding: .utf8) else { return (i, final, nil) }
+                    return (i, final, pageText(html: html))
                 }
             }
-            var out = uris
-            for await (i, uri) in group { out[i] = uri }
+            var out: [(uri: String, text: String?)] = uris.map { ($0, nil) }
+            for await (i, uri, text) in group { out[i] = (uri, text) }
             return out
         }
+    }
+
+    /// The readable text of a page: no scripts, styles, header, navigation or footer; one line per block; at most `limit` characters.
+    static func pageText(html: String, limit: Int = 10_000) -> String? {
+        var s = html.replacingOccurrences(of: "(?is)<(script|style|noscript|svg|head|header|nav|footer|template)\\b[^>]*>.*?</\\1>",
+                                          with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: "(?i)</?(p|div|li|ul|ol|br|tr|table|section|article|h[1-6])\\b[^>]*>", with: "\n", options: .regularExpression)
+        s = s.replacingOccurrences(of: "<[^>]*>", with: " ", options: .regularExpression)
+        s = decodeEntities(s)
+        let lines = s.components(separatedBy: "\n")
+            .map { $0.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let text = String(lines.joined(separator: "\n").prefix(limit))
+        return text.isEmpty ? nil : text
+    }
+
+    private static func decodeEntities(_ s: String) -> String {
+        let named = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " "]
+        let regex = try! NSRegularExpression(pattern: "&(#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);")
+        let ns = s as NSString
+        var out = ""
+        var last = 0
+        for m in regex.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+            let name = ns.substring(with: m.range(at: 1))
+            var value: String?
+            if name.hasPrefix("#") {
+                let hex = name.dropFirst().lowercased().hasPrefix("x")
+                let digits = hex ? String(name.dropFirst(2)) : String(name.dropFirst())
+                value = UInt32(digits, radix: hex ? 16 : 10).flatMap(Unicode.Scalar.init).map { String(Character($0)) }
+            } else {
+                value = named[name.lowercased()]
+            }
+            guard let value else { continue }
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last)) + value
+            last = m.range.location + m.range.length
+        }
+        return out + ns.substring(from: last)
+    }
+
+    /// The pages' text for the conversion, numbered like the [n] markers, until `budget` characters of text are used.
+    static func pagesSection(_ pages: [(uri: String, text: String?)], budget: Int = 40_000) -> String {
+        var used = 0
+        var parts: [String] = []
+        for (i, page) in pages.enumerated() {
+            guard let text = page.text else { continue }
+            if used + text.count > budget { break }
+            used += text.count
+            parts.append("[\(i + 1)] \(page.uri)\n\(text)")
+        }
+        return parts.joined(separator: "\n\n")
     }
 
     static func requireGrounding(chunkCount: Int) throws {
@@ -154,13 +210,13 @@ final class CardPromoService {
         if includeBase {
             q += " และอัตราเงินคืน/คะแนนสะสมปกติของบัตร มูลค่าคะแนนต่อบาท และเงื่อนไขเพดานเงินคืนหรือคะแนนต่อรอบสเตตเมนต์"
         }
-        q += " ไม่เอาโปรที่หมดเขตไปแล้ว แต่ละโปรบอกให้ครบ: ชื่อโปร สิ่งที่ได้ของแต่ละร้าน ร้านที่ร่วมรายการ ยอดใช้จ่ายขั้นต่ำ เพดานต่อเดือนและตลอดโปร"
+        q += " ไม่เอาโปรที่หมดเขตไปแล้ว แต่ละโปรบอกให้ครบ: ชื่อโปร สิ่งที่ได้ของแต่ละร้าน ร้านที่ร่วมรายการ ยอดใช้จ่ายขั้นต่ำ เพดานต่อเดือนและตลอดโปร (นับรวมทุกร้านหรือแยกต่อร้าน)"
             + " วิธีลงทะเบียน (เช่น รหัส SMS และเบอร์ที่ส่ง หรือแอป) ได้เงินคืนหรือคะแนนเมื่อไร ข้อยกเว้น และวันที่โปรเริ่มและสิ้นสุดพร้อมปี"
         return q
     }
 
-    static func conversionPrompt(searchName: String, includeBase: Bool, month: Date, findings: String) -> String {
-        """
+    static func conversionPrompt(searchName: String, includeBase: Bool, month: Date, findings: String, pages: String = "") -> String {
+        var p = """
         Convert the following search findings into JSON.
         Use only facts present in the findings; omit anything not stated. Write Thai characters directly, never \\u escapes.
         Return one rule for every promotion in the findings. Markers like [3] after a sentence number the web pages it came from.
@@ -171,6 +227,16 @@ final class CardPromoService {
         Findings:
         \(findings)
         """
+        if !pages.isEmpty {
+            p += """
+
+
+            Pages: the text of the web pages behind the markers, numbered the same. Use them to complete the promotions in the findings: every named participating shop, caps, minimum spend, registration and exclusions. Do not add promotions that appear only in the pages. Mark facts taken from a page with its number.
+
+            \(pages)
+            """
+        }
+        return p
     }
 
     /// "ธันวาคม 2026": the month with its Gregorian year.
@@ -197,6 +263,8 @@ final class CardPromoService {
         }
         p += """
 
+        Shops: merchants lists every participating shop the findings or pages name. When a promotion covers a whole category instead of named shops, leave merchants empty and say so plainly in details_md and note_th, for example "ทุกร้านในหมวดซูเปอร์มาร์เก็ต" with the stated exclusions; never write "ร้านที่ร่วมรายการ" without naming the shops.
+        Caps: cap_thb is the most reward in baht the rule pays in one cap period. When the bank caps the spend counted for a cashback rule instead, cap_thb is that spend times the rate (spend counted up to 200 baht at 15% cashback: 200 × 15% = 30). Rules that share one cap share one cap_group name. When the cap applies to each shop separately, return a separate rule for each shop, each with its own cap_group and cap_thb. Never multiply for a points_per_thb rule: its cap_thb is null unless the bank states the cap in baht, because a cap in points or in spend is not baht. State the cap and its period in details_md.
         A fixed baht amount (a 100 baht discount, 200 baht cashback per month) is not a rate: set reward_type and reward_value to null and state the amount in note_th.
         Units: for cashback_percent, reward_value is a percent number (5 means 5%, not 0.05). For points_per_thb, reward_value is points per 1 THB spent, and points_program is the short name of the points paid (for example "The 1", "UOB", "PointX"); points_program is null for cashback.
 

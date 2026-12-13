@@ -367,4 +367,49 @@ struct CardPromoServiceTests {
         #expect(conv.contains("\"details_md\""))
         #expect(conv.contains("never assume a year"))
     }
+
+    // MARK: - Source pages, shop lists and caps
+
+    @Test func pageText_keepsTheContent_dropsScriptsAndChrome() {
+        let html = """
+        <html><head><title>T</title><style>p{color:red}</style></head><body>
+        <header><nav>เมนู หน้าแรก</nav></header>
+        <script>var x = "KAPPO";</script>
+        <h1>JCB Crown Dining</h1><ul><li>1. ISSHIN &amp; SASAYA</li><li>2. KAPPO&nbsp;YUME &#8211; &#x0E01;</li></ul>
+        <footer>ติดต่อเรา</footer></body></html>
+        """
+        let text = CardPromoService.pageText(html: html)
+        #expect(text == "JCB Crown Dining\n1. ISSHIN & SASAYA\n2. KAPPO YUME – ก")
+    }
+
+    @Test func pageText_isCutAtTheLimit_andNilWhenEmpty() {
+        let long = "<p>" + String(repeating: "ก", count: 50) + "</p>"
+        #expect(CardPromoService.pageText(html: long, limit: 10)?.count == 10)
+        #expect(CardPromoService.pageText(html: "<script>x</script> ") == nil)
+    }
+
+    @Test func pagesSection_numbersPagesLikeTheMarkers_withinBudget() {
+        let pages: [(uri: String, text: String?)] = [("https://a", "AAAA"), ("https://b", nil), ("https://c", "CCCC"), ("https://d", "DDDD")]
+        let section = CardPromoService.pagesSection(pages, budget: 9)
+        #expect(section == "[1] https://a\nAAAA\n\n[3] https://c\nCCCC")
+        #expect(CardPromoService.pagesSection([("https://b", nil)]) == "")
+    }
+
+    @Test func conversionPrompt_includesPages_onlyWhenGiven() {
+        let with = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F", pages: "[1] https://a\nPAGE-TEXT")
+        #expect(with.contains("PAGE-TEXT"))
+        #expect(with.contains("Do not add promotions that appear only in the pages"))
+        let without = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F")
+        #expect(!without.contains("Pages:"))
+    }
+
+    @Test func prompts_explainShopsAndCaps() {
+        let conv = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F")
+        #expect(conv.contains("ทุกร้านในหมวด"))
+        #expect(conv.contains("200 × 15% = 30"))
+        #expect(conv.contains("a separate rule for each shop"))
+        #expect(conv.contains("Never multiply for a points_per_thb rule"))
+        let search = CardPromoService.searchPrompt(searchName: "X", includeBase: false, month: month)
+        #expect(search.contains("แยกต่อร้าน"))
+    }
 }
