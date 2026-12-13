@@ -5,12 +5,27 @@
 
 import SwiftUI
 
+/// The card pager loops: three copies of the cards, starting in the middle, and a settled swipe outside
+/// the middle copy jumps to the same card in it. One card does not loop.
+enum CardLoop {
+    static func slots(count: Int) -> Int { count > 1 ? count * 3 : count }
+    static func start(count: Int) -> Int { count > 1 ? count : 0 }
+    static func card(at slot: Int, count: Int) -> Int { count > 0 ? slot % count : 0 }
+
+    /// The middle-copy slot showing the same card, or nil when `slot` is already there.
+    static func recentered(_ slot: Int, count: Int) -> Int? {
+        guard count > 1, !(count..<2 * count).contains(slot) else { return nil }
+        return count + slot % count
+    }
+}
+
 /// Swipe through the active cards; the selected card's promos show below, then inactive cards and "+ เพิ่มบัตร".
 struct CardPromoListView: View {
     @EnvironmentObject var cardStore: CardStore
     @EnvironmentObject var refresher: PromoRefresher
     @EnvironmentObject var theme: ThemeManager
-    @State private var selectedId: UUID?
+    /// The pager's slot; the card is `CardLoop.card(at:count:)`.
+    @State private var slot: Int?
     @State private var editing: CreditCard?
     @State private var isAdding = false
     @State private var detail: CardRule?
@@ -21,7 +36,7 @@ struct CardPromoListView: View {
         let now = Date()
         let active = cardStore.cards.filter(\.isActive)
         let inactive = cardStore.cards.filter { !$0.isActive }
-        let current = active.first { $0.id == selectedId } ?? active.first
+        let current = active.isEmpty ? nil : active[CardLoop.card(at: slot ?? 0, count: active.count)]
         VStack(spacing: 14) {
             if let current {
                 VStack(spacing: 12) {
@@ -57,7 +72,8 @@ struct CardPromoListView: View {
         GeometryReader { geo in
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 14) {
-                    ForEach(cards) { card in
+                    ForEach(Array(0..<CardLoop.slots(count: cards.count)), id: \.self) { slot in
+                        let card = cards[CardLoop.card(at: slot, count: cards.count)]
                         Button { editing = card } label: { CardArtView(card: card, size: Self.artSize) }
                             .buttonStyle(PressableStyle())
                             .scrollTransition { content, phase in
@@ -69,8 +85,16 @@ struct CardPromoListView: View {
                 }
                 .scrollTargetLayout()
             }
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $selectedId)
+            .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
+            .scrollPosition(id: $slot)
+            .onScrollPhaseChange { _, phase in
+                guard phase == .idle, let s = slot, let middle = CardLoop.recentered(s, count: cards.count) else { return }
+                var jump = SwiftUI.Transaction()
+                jump.disablesAnimations = true
+                withTransaction(jump) { slot = middle }
+            }
+            .onAppear { if slot == nil { slot = CardLoop.start(count: cards.count) } }
+            .onChange(of: cards.count) { _, count in slot = CardLoop.start(count: count) }
             .contentMargins(.horizontal, max(0, (geo.size.width - Self.artSize.width) / 2), for: .scrollContent)
         }
         .frame(height: Self.artSize.height + 12)
