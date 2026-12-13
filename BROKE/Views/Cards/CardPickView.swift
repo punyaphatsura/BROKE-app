@@ -15,11 +15,13 @@ struct CardPickView: View {
     let onWrongShop: () -> Void
     @EnvironmentObject var cardStore: CardStore
     @EnvironmentObject var theme: ThemeManager
+    @State private var detail: CardRule?
 
     var body: some View {
         let now = Date()
         let line = PromoLine.make(top.rule, capGroups: cardStore.capGroups, now: now)
         VStack(alignment: .leading, spacing: 14) {
+            Button { detail = pick.detailRule(for: top) } label: {
             BezelCard {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 14) {
@@ -32,6 +34,11 @@ struct CardPickView: View {
                                 .lineLimit(2)
                                 .minimumScaleFactor(0.8)
                         }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(theme.muted)
+                            .accessibilityHidden(true)
                     }
                     if let amount = line.amount {
                         Text("ได้ \(amount.value) \(amount.per)")
@@ -56,8 +63,12 @@ struct CardPickView: View {
                     }
                     .padding(.top, 12)
                 }
+                .multilineTextAlignment(.leading)
                 .accessibilityElement(children: .combine)
             }
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityHint("ดูรายละเอียดโปร")
             if !pick.others.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("ใบอื่นที่ใช้ได้")
@@ -66,7 +77,9 @@ struct CardPickView: View {
                         .padding(.bottom, 6)
                         .accessibilityAddTraits(.isHeader)
                     ForEach(Array(pick.others.enumerated()), id: \.offset) { _, option in
-                        otherRow(option, now: now)
+                        Button { detail = pick.detailRule(for: option) } label: { otherRow(option, now: now) }
+                            .buttonStyle(PressableStyle())
+                            .accessibilityHint("ดูรายละเอียดโปร")
                     }
                 }
                 .padding(.horizontal, 4)
@@ -76,6 +89,7 @@ struct CardPickView: View {
                 button("ไม่ใช่ร้านนี้", filled: false, action: onWrongShop)
             }
         }
+        .sheet(item: $detail) { PromoDetailSheet(rule: $0) }
     }
 
     private func otherRow(_ option: CardPicker.Option, now: Date) -> some View {
@@ -104,8 +118,14 @@ struct CardPickView: View {
                 .lineLimit(1)
                 .fixedSize()
             }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(theme.muted)
+                .accessibilityHidden(true)
         }
+        .multilineTextAlignment(.leading)
         .padding(.vertical, 10)
+        .contentShape(Rectangle())
         .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
         .accessibilityElement(children: .combine)
     }

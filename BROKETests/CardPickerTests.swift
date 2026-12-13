@@ -141,6 +141,16 @@ struct CardPickerTests {
         #expect(pick(topsRules + [expired], answers: [CardPicker.merchantId(expired): 0.95]).perks.isEmpty)
     }
 
+    @Test func detailRule_isThePerk_whenTheCardOnlyMatchesOnItsEverydayRate() throws {
+        let perk = crownDish
+        let p = pick(topsRules + [perk], answers: [CardPicker.merchantId(perk): 0.95, CardPicker.merchantId(topsRules[2]): 0.98])
+        let jcbOption = try #require(p.others.first { $0.card == jcb })
+        #expect(jcbOption.tier == .everyday)
+        #expect(p.detailRule(for: jcbOption) == perk)
+        let top = try #require(p.top)
+        #expect(p.detailRule(for: top) == topsRules[2])
+    }
+
     @Test func tops_merchantPromoBeatsHigherEverydayRates() {
         let p = pick(topsRules, answers: [CardPicker.merchantId(topsRules[2]): 0.98])
         #expect(p.top?.card == pref)

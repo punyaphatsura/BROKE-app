@@ -35,6 +35,11 @@ enum CardPicker {
         /// Per card, a gift promo (no rate to rank) that Jev is sure covers the shop, such as a free dish.
         var perks: [UUID: CardRule] = [:]
 
+        /// The promo to open for an option: its card's gift at this shop when the option is only the everyday rate.
+        func detailRule(for option: Option) -> CardRule {
+            option.tier == .everyday ? perks[option.card.id] ?? option.rule : option.rule
+        }
+
         /// The best option left unsure by a minimum spend: the one a bill amount would settle.
         var waitingOnAmount: Option? {
             others.first { !$0.isSure && ($0.rule.minSpendPerTxn ?? 0) > 0 }
