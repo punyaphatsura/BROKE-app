@@ -141,7 +141,7 @@ final class CardPromoService {
     }
 
     /// The readable text of a page: no scripts, styles, header, navigation or footer; one line per block; at most `limit` characters.
-    static func pageText(html: String, limit: Int = 10_000) -> String? {
+    static func pageText(html: String, limit: Int = 25_000) -> String? {
         var s = html.replacingOccurrences(of: "(?is)<(script|style|noscript|svg|head|header|nav|footer|template)\\b[^>]*>.*?</\\1>",
                                           with: " ", options: .regularExpression)
         s = s.replacingOccurrences(of: "(?i)</?(p|div|li|ul|ol|br|tr|table|section|article|h[1-6])\\b[^>]*>", with: "\n", options: .regularExpression)
@@ -179,7 +179,7 @@ final class CardPromoService {
 
     /// The pages' text for the conversion, numbered like the [n] markers, until `budget` characters of text are used;
     /// and the numbers of the pages it holds.
-    static func pagesSection(_ pages: [(uri: String, text: String?)], budget: Int = 40_000) -> (text: String, numbers: Set<Int>) {
+    static func pagesSection(_ pages: [(uri: String, text: String?)], budget: Int = 50_000) -> (text: String, numbers: Set<Int>) {
         var used = 0
         var parts: [String] = []
         var numbers = Set<Int>()
@@ -268,14 +268,14 @@ final class CardPromoService {
         p += """
 
         Shops: merchants lists every participating shop the findings or pages name. When a promotion covers a whole category instead of named shops, leave merchants empty and say so plainly in details_md and note_th, for example "ทุกร้านในหมวดซูเปอร์มาร์เก็ต" with the stated exclusions; never write "ร้านที่ร่วมรายการ" without naming the shops.
-        Caps: cap_thb is the most reward in baht the rule pays in one cap period. When the bank caps the spend counted for a cashback rule instead, cap_thb is that spend times the rate (spend counted up to 200 baht at 15% cashback: 200 × 15% = 30). Rules that share one cap share one cap_group name. When the cap applies to each shop separately, return a separate rule for each shop, each with its own cap_group and cap_thb. Never multiply for a points_per_thb rule: its cap_thb is null unless the bank states the cap in baht, because a cap in points or in spend is not baht. State the cap and its period in details_md.
+        Caps: cap_thb is the most reward in baht the rule pays in one cap period. When the bank caps the spend counted for a cashback rule instead, cap_thb is that spend times the rate (spend counted up to 200 baht at 15% cashback: 200 × 15% = 30). Rules that share one cap share one cap_group name. When each shop has the cap on its own (per shop, per merchant), set cap_per_shop to true and cap_thb to one shop's cap. Never multiply for a points_per_thb rule: its cap_thb is null unless the bank states the cap in baht, because a cap in points or in spend is not baht. State the cap and its period in details_md.
         A fixed baht amount (a 100 baht discount, 200 baht cashback per month) is not a rate: set reward_type and reward_value to null and state the amount in note_th.
         Units: for cashback_percent, reward_value is a percent number (5 means 5%, not 0.05). For points_per_thb, reward_value is points per 1 THB spent, and points_program is the short name of the points paid (for example "The 1", "UOB", "PointX"); points_program is null for cashback.
 
         For each rule: valid_to_th is the end date exactly as written in the findings, including its year, null if not stated; title_th is the promotion's own name as the bank titles it; registration_th is how to register exactly as stated (SMS keyword and number, app, website), null if none; note_th is one short summary line, then each key condition or exclusion on its own line starting with "• "; source is the marker number of the page the rule came from, null if unmarked; details_md is a thorough Thai summary of everything the findings say about this promotion, as Markdown: bold section lines such as **ได้อะไร**, **ร้านที่ร่วม**, **เงื่อนไข**, **ลงทะเบียน**, **ได้รับเมื่อไร**, **ข้อยกเว้น**, each followed by lines starting with "• ", with amounts and dates in **bold**, only sections the findings support, and the [n] markers kept after the facts they support.
 
         Return ONLY the JSON, with no markdown and no other text, in exactly this shape:
-        {"statement_day": int|null, "point_value_thb": number|null, "rules": [{"kind":"base|promo|info","spend_category":"dining|grocery|online|fuel|travel|transport|entertainment|departmentStore|overseas|other","merchants":[string],"reward_type":"cashback_percent|points_per_thb|null","reward_value":number|null,"points_program":string|null,"stacks_on_base":bool,"min_spend_per_txn":number|null,"cap_group":string|null,"cap_thb":number|null,"valid_from":"yyyy-MM-dd"|null,"valid_to":"yyyy-MM-dd"|null,"valid_to_th":string|null,"requires_registration":bool,"title_th":string|null,"registration_th":string|null,"note_th":string,"details_md":string|null,"source":int|null}]}
+        {"statement_day": int|null, "point_value_thb": number|null, "rules": [{"kind":"base|promo|info","spend_category":"dining|grocery|online|fuel|travel|transport|entertainment|departmentStore|overseas|other","merchants":[string],"reward_type":"cashback_percent|points_per_thb|null","reward_value":number|null,"points_program":string|null,"stacks_on_base":bool,"min_spend_per_txn":number|null,"cap_group":string|null,"cap_thb":number|null,"cap_per_shop":bool,"valid_from":"yyyy-MM-dd"|null,"valid_to":"yyyy-MM-dd"|null,"valid_to_th":string|null,"requires_registration":bool,"title_th":string|null,"registration_th":string|null,"note_th":string,"details_md":string|null,"source":int|null}]}
         """
         return p
     }
@@ -299,6 +299,7 @@ final class CardPromoService {
         var min_spend_per_txn: Double?
         var cap_group: String?
         var cap_thb: Double?
+        var cap_per_shop: Bool?
         var valid_from: String?
         var valid_to: String?
         var requires_registration: Bool?
@@ -410,16 +411,30 @@ final class CardPromoService {
                 rule.sourceURL = raw.source_url
             }
 
-            if let cap = raw.cap_thb, cap > 0 {
-                let name = raw.cap_group.flatMap { $0.isEmpty ? nil : $0 } ?? rule.id.uuidString
-                let gid = "\(cardId.uuidString):\(token):\(name)"
-                rule.capGroupId = gid
-                if groups[gid] == nil { groupOrder.append(gid) }
-                groups[gid] = CapGroup(id: gid, cardId: cardId, rewardCapTHB: cap)
-            } else if let name = raw.cap_group, !name.isEmpty {
-                nameOnly.append((rules.count, "\(cardId.uuidString):\(token):\(name)"))
+            // A cap that each shop has on its own: one rule per shop, each with its own cap group.
+            var copies = [rule]
+            if raw.cap_per_shop == true, rule.merchants.count > 1, (raw.cap_thb ?? 0) > 0 {
+                copies = rule.merchants.enumerated().map { i, merchant in
+                    var copy = rule
+                    if i > 0 { copy.id = UUID() }
+                    copy.merchants = [merchant]
+                    return copy
+                }
+                if unknown.contains(rule.id) { unknown.formUnion(copies.map(\.id)) }
+                if unknownKinds.contains(rule.id) { unknownKinds.formUnion(copies.map(\.id)) }
             }
-            rules.append(rule)
+            for var copy in copies {
+                if let cap = raw.cap_thb, cap > 0 {
+                    let named = copies.count > 1 ? nil : raw.cap_group.flatMap { $0.isEmpty ? nil : $0 }
+                    let gid = "\(cardId.uuidString):\(token):\(named ?? copy.id.uuidString)"
+                    copy.capGroupId = gid
+                    if groups[gid] == nil { groupOrder.append(gid) }
+                    groups[gid] = CapGroup(id: gid, cardId: cardId, rewardCapTHB: cap)
+                } else if let name = raw.cap_group, !name.isEmpty {
+                    nameOnly.append((rules.count, "\(cardId.uuidString):\(token):\(name)"))
+                }
+                rules.append(copy)
+            }
         }
         // A named group without a cap in this fetch stays uncapped.
         for ref in nameOnly where groups[ref.gid] != nil { rules[ref.index].capGroupId = ref.gid }

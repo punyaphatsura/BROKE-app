@@ -408,7 +408,7 @@ struct CardPromoServiceTests {
         let conv = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F")
         #expect(conv.contains("ทุกร้านในหมวด"))
         #expect(conv.contains("200 × 15% = 30"))
-        #expect(conv.contains("a separate rule for each shop"))
+        #expect(conv.contains("cap_per_shop"))
         #expect(conv.contains("Never multiply for a points_per_thb rule"))
         let search = CardPromoService.searchPrompt(searchName: "X", includeBase: false, month: month)
         #expect(search.contains("แยกต่อร้าน"))
@@ -436,5 +436,28 @@ struct CardPromoServiceTests {
           "valid_to":"2026-12-31","valid_to_th":"31 ม.ค. 2569","source":1}]}
         """
         #expect(try CardPromoService.parse(json, cardId: cardId, month: month, sourceURIs: ["https://a"], readPages: [1]).rules.isEmpty)
+    }
+
+    @Test func parse_capPerShop_splitsIntoOneRulePerShop_eachWithItsOwnCap() throws {
+        let json = """
+        {"rules":[{"kind":"promo","spend_category":"online","merchants":["Shopee","Lazada","Grab"],"reward_type":"cashback_percent","reward_value":15,
+          "valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","title_th":"15%","cap_group":"g","cap_thb":30,"cap_per_shop":true}]}
+        """
+        let f = try CardPromoService.parse(json, cardId: cardId, month: month)
+        #expect(f.rules.map(\.merchants) == [["Shopee"], ["Lazada"], ["Grab"]])
+        #expect(Set(f.rules.map(\.id)).count == 3)
+        #expect(Set(f.rules.compactMap(\.capGroupId)).count == 3)
+        #expect(f.capGroups.map(\.rewardCapTHB) == [30, 30, 30])
+        #expect(f.rules.allSatisfy { $0.title == "15%" && $0.reward == .cashbackPercent(15) })
+    }
+
+    @Test func parse_sharedCap_staysOneRule() throws {
+        let json = """
+        {"rules":[{"kind":"promo","spend_category":"online","merchants":["Shopee","Lazada"],"reward_type":"cashback_percent","reward_value":15,
+          "valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","cap_thb":30,"cap_per_shop":false}]}
+        """
+        let f = try CardPromoService.parse(json, cardId: cardId, month: month)
+        #expect(f.rules.count == 1)
+        #expect(f.capGroups.count == 1)
     }
 }
