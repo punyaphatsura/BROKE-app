@@ -104,8 +104,11 @@ enum CardPicker {
 
     // MARK: - Pick
 
+    /// `amount` is what the user will pay, when they typed it. A rule's minimum spend drops it below that
+    /// amount; with no amount the rule is unsure, since the app cannot tell whether the bill reaches it.
     static func pick(shop: ShopMatch, answers: [String: Double], cards: [CreditCard], rules: [CardRule],
-                     capGroups: [CapGroup], usage: CardRewards.CapUsage, pinnedCardId: UUID?, date: Date) -> Pick {
+                     capGroups: [CapGroup], usage: CardRewards.CapUsage, pinnedCardId: UUID?,
+                     amount: Double? = nil, date: Date) -> Pick {
         let pool = eligible(cards: cards, rules: rules, capGroups: capGroups, usage: usage, date: date)
         var sure: [Option] = []
         var unsure: [Option] = []
@@ -115,20 +118,33 @@ enum CardPicker {
                 .compactMap { CardRewards.ratePercent($0, card: card) }.max()
             let options = own.compactMap { rule -> Option? in
                 let (tier, p) = judge(rule, card: card, shop: shop, answers: answers)
-                guard p >= no else { return nil }
-                let value = CardRewards.ratePercent(rule, card: card).map {
-                    $0 + (rule.kind != .base && rule.stacksOnBase ? everydayRate ?? 0 : 0)
+                if let minimum = rule.minSpendPerTxn, minimum > 0 {
+                    guard let amount else { return option(card, rule, tier, min(p, maybe), everydayRate) }
+                    guard amount >= minimum else { return nil }
                 }
-                return Option(card: card, rule: rule, tier: tier, isSure: p >= yes, value: value)
+                return option(card, rule, tier, p, everydayRate)
             }
-            guard let best = sorted(options.filter(\.isSure)).first else { continue }
-            sure.append(best)
-            if let maybe = sorted([best] + options.filter { !$0.isSure }).first, maybe != best { unsure.append(maybe) }
+            let best = sorted(options.filter(\.isSure)).first
+            if let best { sure.append(best) }
+            // An unsure option is listed when it would beat its card's sure one, or the card has no sure one.
+            if let maybe = sorted(options.filter { !$0.isSure }).first,
+               best.map({ sorted([$0, maybe]).first == maybe }) ?? true {
+                unsure.append(maybe)
+            }
         }
         let ranked = sorted(sure)
         let pinned = ranked.first { $0.card.id == pinnedCardId }
         guard let top = pinned ?? ranked.first else { return Pick(top: nil, others: sorted(unsure), isPinned: false) }
         return Pick(top: top, others: ranked.filter { $0 != top } + sorted(unsure), isPinned: pinned != nil)
+    }
+
+    /// The option for `rule` at probability `p`; nil below `no`.
+    private static func option(_ card: CreditCard, _ rule: CardRule, _ tier: Tier, _ p: Double, _ everydayRate: Double?) -> Option? {
+        guard p >= no else { return nil }
+        let value = CardRewards.ratePercent(rule, card: card).map {
+            $0 + (rule.kind != .base && rule.stacksOnBase ? everydayRate ?? 0 : 0)
+        }
+        return Option(card: card, rule: rule, tier: tier, isSure: p >= yes, value: value)
     }
 
     private static func isEveryday(_ rule: CardRule) -> Bool { rule.spendCategory == .other && rule.merchants.isEmpty }

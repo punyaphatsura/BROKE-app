@@ -29,6 +29,8 @@ struct CardsTabView: View {
     @State private var isCorrecting = false
     @State private var isAddingCard = false
     @State private var isPinning = false
+    /// What the user will pay, optional: decides promos with a minimum spend.
+    @State private var amountText = ""
 
     var body: some View {
         let now = Date()
@@ -39,6 +41,7 @@ struct CardsTabView: View {
                 askBar
                 if let match {
                     ShopResultLine(match: match) { isCorrecting = true }
+                    amountField
                 }
                 answer(sheet, now: now)
                 CardPromoListView()
@@ -167,6 +170,31 @@ struct CardsTabView: View {
         }
     }
 
+    private var amount: Double? {
+        Double(amountText.replacingOccurrences(of: ",", with: "")).flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// Optional bill amount: promos with a minimum spend count only when it reaches them.
+    private var amountField: some View {
+        HStack(spacing: 8) {
+            Text("ยอดที่จะจ่าย").font(.jakarta(13.5)).foregroundStyle(theme.muted)
+            Spacer(minLength: 0)
+            TextField("ไม่ใส่ก็ได้", text: $amountText)
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .font(.jakarta(15, .semibold))
+                .monospacedDigit()
+                .foregroundStyle(theme.ink)
+                .frame(maxWidth: 140)
+                .accessibilityLabel("ยอดที่จะจ่าย บาท")
+            Text("฿").font(.jakarta(15, .semibold)).foregroundStyle(theme.muted)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 44)
+        .background(Capsule().fill(theme.core2))
+        .overlay(Capsule().strokeBorder(theme.ring, lineWidth: 1))
+    }
+
     private func askText() {
         guard !isAsking else { return }
         let text = query
@@ -215,6 +243,7 @@ struct CardsTabView: View {
     private func resetShop() {
         askGeneration += 1
         isAsking = false
+        amountText = ""
         match = nil
         answers = nil
         askError = nil
@@ -234,9 +263,9 @@ struct CardsTabView: View {
         } else if let match, let answers {
             let pick = CardPicker.pick(shop: match, answers: answers, cards: cardStore.cards, rules: cardStore.rules,
                                        capGroups: cardStore.capGroups, usage: sheet.usage,
-                                       pinnedCardId: cardStore.pinnedCard(for: match.merchant), date: now)
+                                       pinnedCardId: cardStore.pinnedCard(for: match.merchant), amount: amount, date: now)
             if let top = pick.top {
-                CardPickView(pick: pick, top: top, onPin: { isPinning = true }, onWrongShop: {
+                CardPickView(pick: pick, top: top, amount: amount, onPin: { isPinning = true }, onWrongShop: {
                     shop.forget(match)
                     query = ""
                     resetShop()

@@ -86,9 +86,9 @@ struct CardPickerTests {
     }
 
     private func pick(_ rules: [CardRule], answers: [String: Double], shop: ShopMatch? = nil, pinned: UUID? = nil,
-                      capGroups: [CapGroup] = [], usage: CardRewards.CapUsage? = nil) -> CardPicker.Pick {
+                      capGroups: [CapGroup] = [], usage: CardRewards.CapUsage? = nil, amount: Double? = nil) -> CardPicker.Pick {
         CardPicker.pick(shop: shop ?? tops, answers: answers, cards: [one, pref, jcb], rules: rules,
-                        capGroups: capGroups, usage: usage ?? noUsage, pinnedCardId: pinned, date: now)
+                        capGroups: capGroups, usage: usage ?? noUsage, pinnedCardId: pinned, amount: amount, date: now)
     }
 
     @Test func questions_oneNoulPerMerchantRuleAndPerCategory() {
@@ -237,6 +237,39 @@ struct CardPickerTests {
         let p = pick(rules, answers: [CardPicker.merchantId(capped): 0.98],
                      capGroups: [CapGroup(id: "g", cardId: pref.id, rewardCapTHB: 100)], usage: usage)
         #expect(p.top?.card == one)
+    }
+
+    private var minSpendTops: [CardRule] {
+        var rules = topsRules
+        rules[2].minSpendPerTxn = 1000
+        return rules
+    }
+
+    @Test func minSpendPromo_withoutAmount_isMaybe_notOnTop() {
+        let rules = minSpendTops
+        let p = pick(rules, answers: [CardPicker.merchantId(rules[2]): 0.98])
+        #expect(p.top?.card == jcb)
+        #expect(p.others.last?.rule == rules[2])
+        #expect(p.others.last?.isSure == false)
+    }
+
+    @Test func minSpendPromo_droppedBelowAmount_onTopAtAmount() {
+        let rules = minSpendTops
+        let answers = [CardPicker.merchantId(rules[2]): 0.98]
+        let below = pick(rules, answers: answers, amount: 300)
+        #expect(!([below.top].compactMap { $0 } + below.others).contains { $0.rule == rules[2] })
+        let at = pick(rules, answers: answers, amount: 1000)
+        #expect(at.top?.rule == rules[2])
+        #expect(at.top?.isSure == true)
+    }
+
+    @Test func cardWithOnlyAMaybeOption_stillListed() {
+        var promo = rule(one, .promo, .grocery, merchants: ["Tops"], .cashbackPercent(10))
+        promo.minSpendPerTxn = 500
+        let p = pick([topsRules[3], promo], answers: [CardPicker.merchantId(promo): 0.98])
+        #expect(p.top?.card == jcb)
+        #expect(p.others.map(\.rule) == [promo])
+        #expect(p.others.first?.isSure == false)
     }
 }
 

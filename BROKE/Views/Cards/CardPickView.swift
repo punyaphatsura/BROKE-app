@@ -9,6 +9,8 @@ import SwiftUI
 struct CardPickView: View {
     let pick: CardPicker.Pick
     let top: CardPicker.Option
+    /// The bill amount the user typed, if any.
+    let amount: Double?
     let onPin: () -> Void
     let onWrongShop: () -> Void
     @EnvironmentObject var cardStore: CardStore
@@ -76,7 +78,7 @@ struct CardPickView: View {
             CardArtView(card: option.card, size: CGSize(width: 50, height: 32))
             VStack(alignment: .leading, spacing: 1) {
                 Text(option.card.shortName).font(.jakarta(14.5, .semibold)).foregroundStyle(theme.ink).lineLimit(1)
-                Text(option.isSure ? option.reason : "อาจใช้ได้ · เช็กเงื่อนไข")
+                Text(option.isSure ? option.reason : maybeText(option))
                     .font(.jakarta(12.5))
                     .foregroundStyle(option.isSure ? theme.muted : theme.warnFg)
                     .lineLimit(1)
@@ -94,6 +96,14 @@ struct CardPickView: View {
         .padding(.vertical, 10)
         .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
         .accessibilityElement(children: .combine)
+    }
+
+    /// Why an option is only "อาจใช้ได้": the bill may not reach its minimum, or Jev was unsure.
+    private func maybeText(_ option: CardPicker.Option) -> String {
+        if amount == nil, let minimum = option.rule.minSpendPerTxn, minimum > 0 {
+            return "ใช้ได้ถ้าจ่ายถึง \(CardFormat.baht(minimum))"
+        }
+        return "อาจใช้ได้ · เช็กเงื่อนไข"
     }
 
     private func conditionText(_ line: PromoLine) -> Text {
