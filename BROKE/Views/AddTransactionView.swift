@@ -30,10 +30,8 @@ struct AddTransactionView: View {
     @State private var refId: String = ""
     @State private var loadedImage: UIImage? = nil
 
-    @StateObject private var extractionService = SlipExtractionService()
     @State private var showSubTextInput: Bool = false
     @State private var rawSubText: String = ""
-    @State private var isParsingSubText: Bool = false
     @State private var subTextParseError: String? = nil
 
     @State private var isShowSlip: Bool = false
@@ -49,7 +47,7 @@ struct AddTransactionView: View {
         var date: Date? = nil
         var reimbursement: Transaction.ReimbursementKind? = nil
         var isReimbursed: Bool = false
-        var cardId: UUID? = nil
+        var payment: PaymentMethod = .transfer
         var spendCategory: SpendCategory? = nil
 
         /// What the amount works out to; it may hold a formula like "120+85×2".
@@ -68,6 +66,8 @@ struct AddTransactionView: View {
     @State private var isOneOff: Bool = false
     @State private var reimbursement: Transaction.ReimbursementKind? = nil
     @State private var isReimbursed: Bool = false
+    @State private var payment: PaymentMethod = .transfer
+    @State private var spendCategory: SpendCategory? = nil
 
     @State private var isCategoryExpanded: Bool = false
     /// Which amount CalculatorPad is typing into. The keypad stands in for the system keyboard, so it sits
@@ -122,6 +122,7 @@ struct AddTransactionView: View {
                             noteSection
                             if type == .expense {
                                 Group {
+                                    paymentSection
                                     whoseMoneySection
                                     subTransactionsSection
                                     flagsSection
@@ -540,25 +541,68 @@ struct AddTransactionView: View {
     }
 
     private func subRow(_ draft: Binding<DraftSubTransaction>) -> some View {
-        HStack(spacing: 10) {
-            Menu {
-                ForEach(ExpenseCategory.allCases) { category in
-                    Button { withMotion(Motion.snappy) { draft.wrappedValue.category = category } } label: {
-                        Label(category.displayName, systemImage: category.icon)
+        // Date and payment sit on their own line: the date picker can't shrink, and squeezed between the icon and the
+        // buttons it pushed the whole form wider than the screen.
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 10) {
+                Menu {
+                    ForEach(ExpenseCategory.allCases) { category in
+                        Button { withMotion(Motion.snappy) { draft.wrappedValue.category = category } } label: {
+                            Label(category.displayName, systemImage: category.icon)
+                        }
                     }
+                } label: {
+                    CategoryIcon(systemImage: draft.wrappedValue.category.icon, hex: draft.wrappedValue.category.hex, size: 32)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-            } label: {
-                CategoryIcon(systemImage: draft.wrappedValue.category.icon, hex: draft.wrappedValue.category.hex, size: 32)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Item category: \(draft.wrappedValue.category.displayName)")
+                .accessibilityLabel("Item category: \(draft.wrappedValue.category.displayName)")
 
-            VStack(alignment: .leading, spacing: 2) {
                 TextField("Note...", text: draft.note)
                     .focused($focusedField, equals: .subNote(draft.wrappedValue.id))
                     .font(.jakarta(14, .medium))
                     .foregroundStyle(theme.ink)
+
+                Button { openCalculator(.item(draft.wrappedValue.id)) } label: {
+                    VStack(alignment: .trailing, spacing: 0) {
+                        HStack(spacing: 1) {
+                            Text(draft.wrappedValue.amount.isEmpty ? "0" : draft.wrappedValue.amount)
+                                .font(.jakarta(14, .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(draft.wrappedValue.amount.isEmpty ? theme.muted : theme.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                            if calculatorTarget == .item(draft.wrappedValue.id) { caret(height: 16, width: 2) }
+                        }
+                        formulaResult(of: draft.wrappedValue.amount, size: 11)
+                    }
+                    .frame(width: 80, alignment: .trailing)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableStyle())
+                .accessibilityLabel("Item amount in baht")
+                .accessibilityValue(draft.wrappedValue.amount.isEmpty ? "0" : draft.wrappedValue.amount)
+                .onChange(of: draft.wrappedValue.amount) { handleDraftChange() }
+
+                // A whole-transaction flag already covers every item.
+                if reimbursement == nil {
+                    subWhoseMoneyMenu(draft)
+                }
+
+                Button { deleteDraft(id: draft.wrappedValue.id) } label: {
+                    Image(systemName: "minus")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(theme.danger)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(theme.pillBg))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableStyle())
+                .accessibilityLabel("Remove item")
+            }
+            VStack(alignment: .leading, spacing: 2) {
                 DatePicker(
                     "",
                     selection: Binding(
@@ -571,90 +615,78 @@ struct AddTransactionView: View {
                 .datePickerStyle(.compact)
                 .scaleEffect(0.85, anchor: .leading)
                 .opacity(draft.wrappedValue.date == nil ? 0.5 : 1)
-                subCardMenus(draft)
+                paymentMenus(draft.payment, spend: draft.spendCategory, category: draft.wrappedValue.category, size: 11)
             }
-
-            Button { openCalculator(.item(draft.wrappedValue.id)) } label: {
-                VStack(alignment: .trailing, spacing: 0) {
-                    HStack(spacing: 1) {
-                        Text(draft.wrappedValue.amount.isEmpty ? "0" : draft.wrappedValue.amount)
-                            .font(.jakarta(14, .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(draft.wrappedValue.amount.isEmpty ? theme.muted : theme.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                        if calculatorTarget == .item(draft.wrappedValue.id) { caret(height: 16, width: 2) }
-                    }
-                    formulaResult(of: draft.wrappedValue.amount, size: 11)
-                }
-                .frame(width: 80, alignment: .trailing)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableStyle())
-            .accessibilityLabel("Item amount in baht")
-            .accessibilityValue(draft.wrappedValue.amount.isEmpty ? "0" : draft.wrappedValue.amount)
-            .onChange(of: draft.wrappedValue.amount) { handleDraftChange() }
-
-            // A whole-transaction flag already covers every item.
-            if reimbursement == nil {
-                subWhoseMoneyMenu(draft)
-            }
-
-            Button { deleteDraft(id: draft.wrappedValue.id) } label: {
-                Image(systemName: "minus")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(theme.danger)
-                    .frame(width: 28, height: 28)
-                    .background(Circle().fill(theme.pillBg))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableStyle())
-            .accessibilityLabel("Remove item")
+            .padding(.leading, 54) // under the note, past the 44 pt icon and the 10 pt gap
         }
         .padding(.vertical, 6)
     }
 
-    /// Card used for this item and, once a card is set, its reward category. Metadata only.
-    private func subCardMenus(_ draft: Binding<DraftSubTransaction>) -> some View {
-        let card = cardStore.cards.first { $0.id == draft.wrappedValue.cardId }
-        let spend = draft.wrappedValue.spendCategory ?? .defaultFor(draft.wrappedValue.category)
+    /// Paid by transfer, cash or a card and, for a card, its reward category. Metadata only.
+    private func paymentMenus(_ payment: Binding<PaymentMethod>, spend: Binding<SpendCategory?>,
+                              category: ExpenseCategory, size: CGFloat) -> some View {
+        let current = paymentLabel(payment.wrappedValue)
+        let resolvedSpend = spend.wrappedValue ?? .defaultFor(category)
         return HStack(spacing: 6) {
             Menu {
-                Button("ไม่ระบุบัตร") { withMotion(Motion.snappy) { draft.wrappedValue.cardId = nil } }
+                Button { withMotion(Motion.snappy) { payment.wrappedValue = .transfer } } label: {
+                    Label(paymentLabel(.transfer).name, systemImage: paymentLabel(.transfer).icon)
+                }
+                Button { withMotion(Motion.snappy) { payment.wrappedValue = .cash } } label: {
+                    Label(paymentLabel(.cash).name, systemImage: paymentLabel(.cash).icon)
+                }
                 ForEach(cardStore.cards.filter(\.isActive)) { card in
-                    Button(card.shortName) { withMotion(Motion.snappy) { draft.wrappedValue.cardId = card.id } }
+                    Button { withMotion(Motion.snappy) { payment.wrappedValue = .card(card.id) } } label: {
+                        Label(card.shortName, systemImage: "creditcard")
+                    }
                 }
             } label: {
-                Label(card?.shortName ?? "ไม่ระบุบัตร", systemImage: "creditcard")
-                    .font(.jakarta(11, .medium))
-                    .foregroundStyle(card == nil ? theme.muted : theme.accentText)
+                Label(current.name, systemImage: current.icon)
+                    .font(.jakarta(size, .medium))
+                    .foregroundStyle(current.isCard ? theme.accentText : theme.muted)
                     .lineLimit(1)
             }
-            .accessibilityLabel("บัตร: \(card?.shortName ?? "ไม่ระบุบัตร")")
+            .accessibilityLabel("จ่ายด้วย: \(current.name)")
 
-            if card != nil {
+            if current.isCard {
                 Menu {
                     ForEach(SpendCategory.allCases) { option in
-                        Button { withMotion(Motion.snappy) { draft.wrappedValue.spendCategory = option } } label: {
+                        Button { withMotion(Motion.snappy) { spend.wrappedValue = option } } label: {
                             Label(option.thaiName, systemImage: option.icon)
                         }
                     }
                 } label: {
-                    Label(spend.thaiName, systemImage: spend.icon)
-                        .font(.jakarta(11, .medium))
+                    Label(resolvedSpend.thaiName, systemImage: resolvedSpend.icon)
+                        .font(.jakarta(size, .medium))
                         .foregroundStyle(theme.accentText)
                         .lineLimit(1)
                 }
-                .accessibilityLabel("หมวดสิทธิ์บัตร: \(spend.thaiName)")
+                .accessibilityLabel("หมวดสิทธิ์บัตร: \(resolvedSpend.thaiName)")
             }
         }
     }
 
-    /// A new row inherits the previous row's card.
+    private func paymentLabel(_ payment: PaymentMethod) -> (name: String, icon: String, isCard: Bool) {
+        switch payment {
+        case .transfer: return ("เงินโอน", "arrow.left.arrow.right", false)
+        case .cash: return ("เงินสด", "banknote", false)
+        case .card(let id): return (cardStore.cards.first { $0.id == id }?.shortName ?? "บัตร", "creditcard", true)
+        }
+    }
+
+    private var paymentSection: some View {
+        BezelShell(title: "จ่ายด้วย") {
+            paymentMenus($payment, spend: $spendCategory, category: selectedCategory, size: 14)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.vertical, 6)
+                .bezelCore()
+        }
+    }
+
+    /// A new row inherits the previous row's payment, or the transaction's for the first row.
     private func newDraft(amount: String = "") -> DraftSubTransaction {
-        DraftSubTransaction(amount: amount, cardId: draftSubTransactions.last?.cardId)
+        DraftSubTransaction(amount: amount, payment: draftSubTransactions.last?.payment ?? payment)
     }
 
     /// Per-item เบิกได้ / ให้ยืม, e.g. a group meal where friends owe their share.
@@ -833,7 +865,6 @@ struct AddTransactionView: View {
     private var pasteSheet: some View {
         PasteListSheet(
             text: $rawSubText,
-            isParsing: isParsingSubText,
             error: subTextParseError,
             onCancel: {
                 subTextParseError = nil
@@ -949,47 +980,30 @@ struct AddTransactionView: View {
     }
 
     private func parseSubText() {
+        let lines = SlipExtractionService.parseSubTransactionLines(rawSubText)
+        guard !lines.isEmpty else {
+            withMotion { subTextParseError = "No lines matched: [card] [d/M/yyyy] category place amount, separated by tabs." }
+            return
+        }
+        let results = SlipExtractionService.classify(lines)
+        let resolved = SlipExtractionService.resolveCards(results) { cardStore.card(forLabel: $0)?.id }
+        let total = results.reduce(0.0) { $0 + $1.amount }
+        if (amountValue ?? 0) == 0 {
+            amount = total == total.rounded(.towardZero) ? String(Int(total)) : String(total)
+        }
         withMotion {
-            isParsingSubText = true
             subTextParseError = nil
-            unknownCardLabels = []
-        }
-        let text = rawSubText.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        Task {
-            do {
-                let results = try await extractionService.parseSubTransactionsText(text)
-                await MainActor.run {
-                    withMotion { isParsingSubText = false }
-                    guard !results.isEmpty else {
-                        withMotion { subTextParseError = "Could not parse any sub-transactions." }
-                        return
-                    }
-                    let resolved = SlipExtractionService.resolveCards(results) { cardStore.card(forLabel: $0)?.id }
-                    let total = results.reduce(0.0) { $0 + $1.amount }
-                    if (amountValue ?? 0) == 0 {
-                        amount = total == total.rounded(.towardZero) ? String(Int(total)) : String(total)
-                    }
-                    withMotion {
-                        draftSubTransactions = results.enumerated().map { index, item in
-                            let amtStr = item.amount == item.amount.rounded(.towardZero) ? String(Int(item.amount)) : String(item.amount)
-                            return DraftSubTransaction(amount: amtStr, category: item.category, note: item.note, date: item.date,
-                                                       cardId: resolved.cardIds[index], spendCategory: item.spendCategory)
-                        }
-                        unknownCardLabels = resolved.unknownLabels
-                    }
-                    handleDraftChange()
-                    showSubTextInput = false
-                }
-            } catch {
-                await MainActor.run {
-                    withMotion {
-                        isParsingSubText = false
-                        subTextParseError = error.localizedDescription
-                    }
-                }
+            draftSubTransactions = results.enumerated().map { index, item in
+                let amtStr = item.amount == item.amount.rounded(.towardZero) ? String(Int(item.amount)) : String(item.amount)
+                return DraftSubTransaction(amount: amtStr, category: item.category, note: item.note, date: item.date,
+                                           reimbursement: item.reimbursement,
+                                           payment: resolved.cardIds[index].map(PaymentMethod.card) ?? .transfer,
+                                           spendCategory: item.spendCategory)
             }
+            unknownCardLabels = resolved.unknownLabels
         }
+        handleDraftChange()
+        showSubTextInput = false
     }
 
     private func populateFromTransaction(_ transaction: Transaction) {
@@ -1007,13 +1021,15 @@ struct AddTransactionView: View {
         isOneOff = transaction.isOneOff
         reimbursement = transaction.reimbursement
         isReimbursed = transaction.isReimbursed
+        payment = transaction.payment
+        spendCategory = transaction.spendCategory
 
         // Handle SubTransactions
         if let subs = transaction.subTransactions {
             draftSubTransactions = subs.map {
                 DraftSubTransaction(amount: String($0.amount), category: $0.categoryId, note: $0.note, date: $0.date,
                                     reimbursement: $0.reimbursement, isReimbursed: $0.isReimbursed,
-                                    cardId: $0.cardId, spendCategory: $0.spendCategory)
+                                    payment: $0.payment, spendCategory: $0.spendCategory)
             }
             // Only add empty row if there is remaining amount
             let subTotal = subs.reduce(0) { $0 + $1.amount }
@@ -1032,16 +1048,17 @@ struct AddTransactionView: View {
         let finalSubs: [SubTransaction]? = {
             let valid = draftSubTransactions.compactMap { draft -> SubTransaction? in
                 guard let val = draft.value, val > 0 else { return nil }
-                return SubTransaction(amount: val, categoryId: draft.category, note: draft.note, date: draft.date,
-                                      reimbursement: draft.reimbursement, isReimbursed: draft.reimbursement != nil && draft.isReimbursed,
-                                      cardId: draft.cardId,
-                                      spendCategory: draft.cardId == nil ? nil : (draft.spendCategory ?? .defaultFor(draft.category)))
+                var sub = SubTransaction(amount: val, categoryId: draft.category, note: draft.note, date: draft.date,
+                                         reimbursement: draft.reimbursement, isReimbursed: draft.reimbursement != nil && draft.isReimbursed)
+                sub.payment = draft.payment
+                sub.spendCategory = sub.cardId == nil ? nil : (draft.spendCategory ?? .defaultFor(draft.category))
+                return sub
             }
             return valid.isEmpty ? nil : valid
         }()
 
         let isEdit = transactionToEdit != nil
-        let transaction: Transaction
+        var transaction: Transaction
         if var edited = transactionToEdit {
             edited.amount = amountValue
             edited.description = description.isEmpty ? (type == .income ? "Income" : (type == .expense ? "Expense" : "Transfer")) : description
@@ -1080,6 +1097,8 @@ struct AddTransactionView: View {
                 isReimbursed: type == .expense && reimbursement != nil && isReimbursed
             )
         }
+        transaction.payment = type == .expense ? payment : .transfer
+        transaction.spendCategory = transaction.cardId == nil ? nil : (spendCategory ?? .defaultFor(selectedCategory))
 
         // Dismiss first so the sheet zooms back, then let the row animate into the list behind it.
         dismiss()
@@ -1245,7 +1264,6 @@ private struct SlipViewer: View {
 private struct PasteListSheet: View {
     @EnvironmentObject var theme: ThemeManager
     @Binding var text: String
-    let isParsing: Bool
     let error: String?
     let onCancel: () -> Void
     let onRead: () -> Void
@@ -1304,7 +1322,7 @@ private struct PasteListSheet: View {
                             .liftTransition()
                     }
 
-                    IslandButton("Read with Gemini", systemImage: "sparkles", isBusy: isParsing) {
+                    IslandButton("Fill items", systemImage: "list.bullet") {
                         focused = false
                         onRead()
                     }
@@ -1317,7 +1335,7 @@ private struct PasteListSheet: View {
             .background(theme.bg)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if focused {
-                    KeyboardBar(title: "Read with Gemini", systemImage: "sparkles", isDisabled: isParsing || isEmpty,
+                    KeyboardBar(title: "Fill items", systemImage: "list.bullet", isDisabled: isEmpty,
                                 onDone: { focused = false }) {
                         focused = false
                         onRead()

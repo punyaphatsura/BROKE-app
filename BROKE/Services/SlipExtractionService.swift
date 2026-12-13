@@ -10,7 +10,7 @@ import Foundation
 import SwiftUI
 import Vision
 
-/// One pasted sub-transaction line before Gemini maps its category. `index` is 1-based and is echoed back by Gemini.
+/// One pasted item after `SlipExtractionService.classify` maps its category.
 struct ParsedSubTransaction: Equatable {
     let category: ExpenseCategory
     let amount: Double
@@ -18,8 +18,10 @@ struct ParsedSubTransaction: Equatable {
     let date: Date?
     let cardLabel: String?
     let spendCategory: SpendCategory?
+    var reimbursement: Transaction.ReimbursementKind? = nil
 }
 
+/// One pasted line as typed. `index` is its 1-based line number.
 struct SubTransactionLine: Equatable {
     let index: Int
     let date: Date?
@@ -427,52 +429,56 @@ class SlipExtractionService: ObservableObject {
         return (ids, unknown)
     }
 
-    /// Matches Gemini's JSON elements back to the pasted lines by their echoed `index`, so a dropped
-    /// or reordered element can never move a date onto the wrong item. Output follows line order.
-    /// If no element has a readable index, falls back to matching by position when the counts match.
-    static func joinGeminiResults(_ json: [[String: Any]], lines: [SubTransactionLine]) -> [ParsedSubTransaction] {
-        let categoryMap: [String: ExpenseCategory] = [
-            "food": .food, "transport": .transport, "accommodation": .accommodation,
-            "entertainment": .entertainment, "shopping": .shopping, "health": .health,
-            "necessary": .necessary, "gift": .gift, "investment": .investment,
-            "tax": .tax, "education": .education, "travel": .travel,
-            "insurance": .insurance, "bills": .bills, "family": .family, "merit": .merit, "subscription": .subscription, "others": .others,
-        ]
+    /// Subscription names in a slip receiver or a pasted place; checked before broader rules.
+    static let subscriptionKeywords = ["netflix", "spotify", "youtube", "disney", "icloud", "apple.com", "google one",
+                                       "openai", "chatgpt", "anthropic", "claude", "midjourney", "github"]
 
-        func readIndex(_ item: [String: Any]) -> Int? {
-            if let i = item["index"] as? Int { return i }
-            if let d = item["index"] as? Double { return Int(d) }
-            if let s = item["index"] as? String {
-                return Int(s.trimmingCharacters(in: .whitespaces))
-            }
-            return nil
+    /// Thai category words → category, checked against the pasted category first, then the place.
+    private static let pasteCategoryKeywords: [(ExpenseCategory, [String])] = [
+        (.subscription, ["subscription", "ค่าสมาชิก", "รายเดือน", "สตรีม"]),
+        (.work, ["ทำงาน", "work"]),
+        (.food, ["อาหาร", "กิน", "กาแฟ", "เครื่องดื่ม"]),
+        (.transport, ["เดินทาง", "มอไซ", "วิน", "bts", "mrt", "grab", "bolt", "taxi", "แท็กซี่", "ทางด่วน", "รถ"]),
+        (.accommodation, ["ที่พัก", "โรงแรม", "บ้าน"]),
+        (.entertainment, ["บันเทิง", "ดูหนัง", "เกม", "fitness"]),
+        (.shopping, ["ฟุ่มเฟือย", "ช้อปปิ้ง", "shopee", "shoppee", "lazada"]),
+        (.health, ["สุขภาพ", "หมอ", "ยา"]),
+        (.necessary, ["จำเป็น", "ของใช้"]),
+        (.gift, ["ของขวัญ"]),
+        (.investment, ["ลงทุน"]),
+        (.tax, ["ภาษี"]),
+        (.education, ["เรียน", "การศึกษา"]),
+        (.travel, ["ท่องเที่ยว"]),
+        (.insurance, ["ประกัน"]),
+        (.bills, ["บิล", "ค่าน้ำ", "ค่าไฟ", "อินเทอร์เน็ต"]),
+        (.family, ["ครอบครัว", "สัตว์เลี้ยง"]),
+        (.merit, ["ทำบุญ", "บริจาค", "วัด"]),
+    ]
+
+    /// Place words that pin a card spend more precisely than `SpendCategory.defaultFor(category)`.
+    private static let pasteSpendKeywords: [(SpendCategory, [String])] = [
+        (.fuel, ["เติมแก๊ส", "น้ำมัน", "ปตท", "ptt", "shell", "bangchak", "บางจาก", "esso"]),
+        (.grocery, ["เซเว่น", "7-11", "7-eleven", "lotus", "โลตัส", "big c", "บิ๊กซี", "makro", "แม็คโคร", "tops", "ข้าวสาร"]),
+        (.online, ["shopee", "shoppee", "lazada", "amz", "amazon"]),
+        (.transport, ["bts", "mrt", "taxi", "แท็กซี่", "grab", "bolt"]),
+    ]
+
+    /// Maps pasted lines to items locally, no Gemini. A category saying "เบิก" marks the item claimable and
+    /// "ยืม" marks it lent (e.g. "ทำงาน เบิกได้" → Work, claimable). An unknown category word lets the place decide.
+    static func classify(_ lines: [SubTransactionLine]) -> [ParsedSubTransaction] {
+        func match<T>(_ text: String, _ table: [(T, [String])]) -> T? {
+            let s = text.lowercased()
+            return table.first { $0.1.contains(where: s.contains) }?.0
         }
-
-        var byIndex: [Int: [String: Any]] = [:]
-        var anyReadableIndex = false
-        for item in json {
-            if let index = readIndex(item) {
-                anyReadableIndex = true
-                byIndex[index] = item
-            }
-        }
-
-        func build(_ line: SubTransactionLine, _ item: [String: Any]) -> ParsedSubTransaction? {
-            guard let key = item["category"] as? String,
-                  let category = categoryMap[key] else { return nil }
-            let note = item["note"] as? String ?? line.place
-            let spend = (item["spend_category"] as? String).flatMap { SpendCategory(rawValue: $0) }
-            return ParsedSubTransaction(category: category, amount: line.amount, note: note, date: line.date,
-                                        cardLabel: line.cardLabel, spendCategory: spend)
-        }
-
-        if !anyReadableIndex && json.count == lines.count {
-            return zip(lines, json).compactMap { line, item in build(line, item) }
-        }
-
-        return lines.compactMap { line in
-            guard let item = byIndex[line.index] else { return nil }
-            return build(line, item)
+        return lines.map { line in
+            let place = line.place.lowercased()
+            let category: ExpenseCategory = subscriptionKeywords.contains(where: place.contains) ? .subscription
+                : match(line.thaiCategory, pasteCategoryKeywords) ?? match(line.place, pasteCategoryKeywords) ?? .others
+            let reimbursement: Transaction.ReimbursementKind? = line.thaiCategory.contains("เบิก") ? .claim
+                : line.thaiCategory.contains("ยืม") ? .loan : nil
+            let spend = line.cardLabel == nil ? nil : match(line.place, pasteSpendKeywords)
+            return ParsedSubTransaction(category: category, amount: line.amount, note: line.place, date: line.date,
+                                        cardLabel: line.cardLabel, spendCategory: spend, reimbursement: reimbursement)
         }
     }
 
@@ -501,85 +507,12 @@ class SlipExtractionService: ObservableObject {
         return isCreditsDepleted(message) ? creditsDepletedMessage : message
     }
 
-    func parseSubTransactionsText(_ text: String) async throws -> [ParsedSubTransaction] {
-        // Pre-format: parse each line locally (dates included) before sending to Gemini
-        let lines = Self.parseSubTransactionLines(text)
-
-        guard !lines.isEmpty else {
-            throw NSError(domain: "GeminiParse", code: 3, userInfo: [NSLocalizedDescriptionKey: "No lines matched expected format (tab-separated: [date\\t]category\\tplace\\tamount)"])
-        }
-
-        let structuredLines = lines.map {
-            "[\($0.index)] thai_category=\"\($0.thaiCategory)\" place=\"\($0.place)\" amount=\($0.amount)"
-                + ($0.cardLabel.map { " card=\"\($0)\"" } ?? "")
-        }
-
-        let prompt = """
-        You are given a structured expense list. Each line has a Thai category, a place name, and an amount.
-        Map each thai_category to exactly one of these English keys:
-        food, transport, accommodation, entertainment, shopping, health, necessary, gift, investment, tax, education, travel, insurance, bills, family, merit, subscription, others
-
-        Thai category mapping hints:
-        - อาหาร/กิน/กาแฟ/เครื่องดื่ม → food
-        - เดินทาง/รถ/มอไซ/bts/mrt → transport
-        - ที่พัก/บ้าน/โรงแรม → accommodation
-        - บันเทิง/ดูหนัง/เกม/fitness → entertainment
-        - ฟุ่มเฟือย/ช้อปปิ้ง/shopee/lazada → shopping
-        - สุขภาพ/ยา/หมอ → health
-        - จำเป็น/ของใช้ → necessary
-        - ของขวัญ → gift
-        - ลงทุน → investment
-        - ภาษี → tax
-        - เรียน/การศึกษา → education
-        - ท่องเที่ยว → travel
-        - ประกัน → insurance
-        - บิล/ค่าน้ำ/ค่าไฟ/อินเทอร์เน็ต → bills
-        - ครอบครัว/สัตว์เลี้ยง → family
-        - ทำบุญ/บริจาค/วัด → merit
-        - subscription/ค่าสมาชิก/รายเดือน/สตรีม/AI/spotify/netflix/youtube premium/icloud/chatgpt/claude → subscription
-
-        For items with a card, also give "spend_category": one of dining, grocery, online, fuel, travel, transport, entertainment, departmentStore, overseas, other (by place name: bts/mrt/taxi/grab→transport, เติมแก๊ส/น้ำมัน/ปตท→fuel, shopee/lazada/amz→online, เซเว่น/lotus/big c/makro/ข้าวสาร→grocery, restaurants and drinks→dining). Omit it for items without a card.
-
-        Expense list (\(structuredLines.count) items):
-        \(structuredLines.joined(separator: "\n"))
-
-        Return ONLY a valid JSON array with exactly \(structuredLines.count) elements, no markdown.
-        Each element: {"index": <the number in brackets>, "category": "<key>", "spend_category": "<key, only when the item has a card>", "amount": <number>, "note": "<place>"}
-        """
-
-        let response: GenerateContentResponse
-        do {
-            response = try await model.generateContent(prompt)
-            Task { @MainActor in GeminiCreditStore.shared.recordCall(.slipParse) }
-        } catch {
-            Self.noteGeminiFailure(error)
-            throw NSError(domain: "GeminiParse", code: 2, userInfo: [NSLocalizedDescriptionKey: Self.geminiErrorMessage(error)])
-        }
-        guard let responseText = response.text else {
-            throw NSError(domain: "GeminiParse", code: 0, userInfo: [NSLocalizedDescriptionKey: "No response from Gemini"])
-        }
-
-        let cleanText = responseText
-            .replacingOccurrences(of: "```json", with: "")
-            .replacingOccurrences(of: "```", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard let data = cleanText.data(using: .utf8),
-              let jsonArray = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            throw NSError(domain: "GeminiParse", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to parse Gemini response"])
-        }
-
-        return Self.joinGeminiResults(jsonArray, lines: lines)
-    }
-
     // Helper for category suggestion
     func suggestCategory(for slipData: SlipData) -> ExpenseCategory {
         let receiver = slipData.receiver.lowercased()
 
         // Subscriptions (checked first: these names are specific and would otherwise hit broader rules)
-        let subscriptionKeywords = ["netflix", "spotify", "youtube", "disney", "icloud", "apple.com", "google one",
-                                    "openai", "chatgpt", "anthropic", "claude", "midjourney", "github"]
-        if subscriptionKeywords.contains(where: receiver.contains) {
+        if Self.subscriptionKeywords.contains(where: receiver.contains) {
             return .subscription
         }
 

@@ -32,6 +32,7 @@ enum ExpenseCategory: String, CaseIterable, Codable, Identifiable {
     case family = "15"
     case merit = "16"
     case subscription = "17"
+    case work = "18"
     case others = "-1"
 
     static func from(string: String) -> ExpenseCategory {
@@ -62,6 +63,7 @@ enum ExpenseCategory: String, CaseIterable, Codable, Identifiable {
         case .family: return NSLocalizedString("category.family", comment: "Family & Pets")
         case .merit: return NSLocalizedString("category.merit", comment: "Merit-making")
         case .subscription: return NSLocalizedString("category.subscription", comment: "Subscription")
+        case .work: return NSLocalizedString("category.work", comment: "Work")
         case .others: return NSLocalizedString("category.others", comment: "Others")
         default: return NSLocalizedString("category.others", comment: "Others")
         }
@@ -86,6 +88,7 @@ enum ExpenseCategory: String, CaseIterable, Codable, Identifiable {
         case .family: return "pawprint.fill"
         case .merit: return "hands.and.sparkles.fill"
         case .subscription: return "repeat.circle.fill"
+        case .work: return "briefcase.fill"
         case .others: return "circle.grid.2x2.fill"
         default: return "circle.grid.2x2.fill"
         }
@@ -111,6 +114,7 @@ enum ExpenseCategory: String, CaseIterable, Codable, Identifiable {
         case .family: return "2FB24A"
         case .merit: return "D4A017"
         case .subscription: return "7A5CFF"
+        case .work: return "9F1239"
         case .others: return "6B7A99"
         }
     }
@@ -158,7 +162,35 @@ enum IncomeCategory: String, CaseIterable, Codable, Identifiable {
 
 // Bank enum is now defined in Core/Models/Bank.swift
 
-struct SubTransaction: Identifiable, Codable, Equatable {
+/// How an expense (or one item of it) was paid. Transfer is the default.
+enum PaymentMethod: Hashable {
+    case transfer
+    case cash
+    case card(UUID)
+}
+
+/// Stored as `cardId` (set only for card) plus `paidInCash`, so data saved before cash existed reads as-is.
+protocol PaymentStoring {
+    var cardId: UUID? { get set }
+    var paidInCash: Bool { get set }
+}
+
+extension PaymentStoring {
+    var payment: PaymentMethod {
+        get { cardId.map(PaymentMethod.card) ?? (paidInCash ? .cash : .transfer) }
+        set {
+            cardId = nil
+            paidInCash = false
+            switch newValue {
+            case .transfer: break
+            case .cash: paidInCash = true
+            case .card(let id): cardId = id
+            }
+        }
+    }
+}
+
+struct SubTransaction: Identifiable, Codable, Equatable, PaymentStoring {
     var id = UUID()
     var amount: Double
     var categoryId: ExpenseCategory
@@ -171,10 +203,11 @@ struct SubTransaction: Identifiable, Codable, Equatable {
     /// Card used and its reward category. Metadata only: never part of any total.
     var cardId: UUID? = nil
     var spendCategory: SpendCategory? = nil
+    var paidInCash: Bool = false
 
     init(amount: Double, categoryId: ExpenseCategory, note: String = "", date: Date? = nil,
          reimbursement: Transaction.ReimbursementKind? = nil, isReimbursed: Bool = false,
-         cardId: UUID? = nil, spendCategory: SpendCategory? = nil) {
+         cardId: UUID? = nil, spendCategory: SpendCategory? = nil, paidInCash: Bool = false) {
         self.amount = amount
         self.categoryId = categoryId
         self.note = note
@@ -183,10 +216,11 @@ struct SubTransaction: Identifiable, Codable, Equatable {
         self.isReimbursed = isReimbursed
         self.cardId = cardId
         self.spendCategory = spendCategory
+        self.paidInCash = paidInCash
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, amount, categoryId, note, date, reimbursement, isReimbursed, cardId, spendCategory
+        case id, amount, categoryId, note, date, reimbursement, isReimbursed, cardId, spendCategory, paidInCash
     }
 
     init(from decoder: Decoder) throws {
@@ -200,10 +234,11 @@ struct SubTransaction: Identifiable, Codable, Equatable {
         isReimbursed = (try container.decodeIfPresent(Bool.self, forKey: .isReimbursed)) ?? false
         cardId = try container.decodeIfPresent(UUID.self, forKey: .cardId)
         spendCategory = try? container.decodeIfPresent(SpendCategory.self, forKey: .spendCategory)
+        paidInCash = (try container.decodeIfPresent(Bool.self, forKey: .paidInCash)) ?? false
     }
 }
 
-struct Transaction: Identifiable, Codable, Equatable {
+struct Transaction: Identifiable, Codable, Equatable, PaymentStoring {
     var id = UUID()
     var refId: String?
     var amount: Double
@@ -224,6 +259,11 @@ struct Transaction: Identifiable, Codable, Equatable {
     /// Expense paid on someone else's behalf; excluded from own spending totals.
     var reimbursement: ReimbursementKind? = nil
     var isReimbursed: Bool = false
+    /// How it was paid (see `payment`). With sub-items, this covers the part not split off.
+    /// Card and reward category are metadata only: never part of any total.
+    var cardId: UUID? = nil
+    var spendCategory: SpendCategory? = nil
+    var paidInCash: Bool = false
 
     enum ReimbursementKind: String, Codable, CaseIterable {
         case claim  // เบิกได้
@@ -298,7 +338,7 @@ extension Transaction {
     private enum CodingKeys: String, CodingKey {
         case id, refId, amount, description, date, sender, receiver
         case type, source, categoryId, incomeCategoryId, bank, imagePath, subTransactions, isAnnual, isOneOff
-        case reimbursement, isReimbursed
+        case reimbursement, isReimbursed, cardId, spendCategory, paidInCash
     }
 
     init(from decoder: Decoder) throws {
@@ -321,5 +361,8 @@ extension Transaction {
         isOneOff = (try c.decodeIfPresent(Bool.self, forKey: .isOneOff)) ?? false
         reimbursement = try c.decodeIfPresent(ReimbursementKind.self, forKey: .reimbursement)
         isReimbursed = (try c.decodeIfPresent(Bool.self, forKey: .isReimbursed)) ?? false
+        cardId = try c.decodeIfPresent(UUID.self, forKey: .cardId)
+        spendCategory = try? c.decodeIfPresent(SpendCategory.self, forKey: .spendCategory)
+        paidInCash = (try c.decodeIfPresent(Bool.self, forKey: .paidInCash)) ?? false
     }
 }

@@ -129,7 +129,7 @@ class CSVImportService {
     }()
 
     /// Parses a CSV produced by `CSVExportService`. Columns are matched by header name so both the
-    /// legacy 10-column file and the current 15-column file (Annual, SubTransactions, OneOff, Reimbursement, Reimbursed) are accepted.
+    /// legacy 10-column file and the current 17-column file (Annual, SubTransactions, OneOff, Reimbursement, Reimbursed, Payment, SpendCategory) are accepted.
     func parseBrokeCSV(content: String, cardLookup: (String) -> UUID? = { _ in nil }) -> [Transaction] {
         let lines = content.components(separatedBy: .newlines)
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -181,7 +181,7 @@ class CSVImportService {
 
             let reimbursement = type == .expense ? optionalField("Reimbursement").flatMap(Transaction.ReimbursementKind.init(rawValue:)) : nil
 
-            results.append(Transaction(
+            var transaction = Transaction(
                 refId: optionalField("RefID"),
                 amount: amount,
                 description: field("Note") ?? "",
@@ -198,7 +198,13 @@ class CSVImportService {
                 isOneOff: type == .expense && field("OneOff") == "Yes",
                 reimbursement: reimbursement,
                 isReimbursed: reimbursement != nil && field("Reimbursed") == "Yes"
-            ))
+            )
+            if type == .expense, let payment = optionalField("Payment"), payment != "Transfer" {
+                transaction.paidInCash = payment == "Cash"
+                transaction.cardId = transaction.paidInCash ? nil : cardLookup(payment)
+                transaction.spendCategory = transaction.cardId == nil ? nil : optionalField("SpendCategory").flatMap(SpendCategory.init(rawValue:))
+            }
+            results.append(transaction)
         }
         return results
     }
@@ -212,13 +218,14 @@ class CSVImportService {
         return date
     }
 
-    /// Inverse of `CSVExportService.encodeSubTransactions`: `Category|Amount|Note[|yyyy-MM-dd[|claim|Yes[|cardName|spendCategory]]];...`
+    /// Inverse of `CSVExportService.encodeSubTransactions`: `Category|Amount|Note[|yyyy-MM-dd[|claim|Yes[|cardName-or-Cash|spendCategory]]];...`
     private func parseSubTransactions(_ cell: String, cardLookup: (String) -> UUID?) -> [SubTransaction]? {
         let subs = cell.split(separator: ";").compactMap { entry -> SubTransaction? in
             let parts = entry.split(separator: "|", maxSplits: 7, omittingEmptySubsequences: false).map(String.init)
             guard parts.count >= 2, let amount = Double(parts[1]) else { return nil }
             let kind = parts.count > 4 ? Transaction.ReimbursementKind(rawValue: parts[4]) : nil
-            let cardId = parts.count > 6 && !parts[6].isEmpty ? cardLookup(parts[6]) : nil
+            let cash = parts.count > 6 && parts[6] == "Cash"
+            let cardId = !cash && parts.count > 6 && !parts[6].isEmpty ? cardLookup(parts[6]) : nil
             return SubTransaction(
                 amount: amount,
                 categoryId: matchExpenseCategory(named: parts[0]),
@@ -227,7 +234,8 @@ class CSVImportService {
                 reimbursement: kind,
                 isReimbursed: kind != nil && parts.count > 5 && parts[5] == "Yes",
                 cardId: cardId,
-                spendCategory: cardId != nil && parts.count > 7 ? SpendCategory(rawValue: parts[7]) : nil
+                spendCategory: cardId != nil && parts.count > 7 ? SpendCategory(rawValue: parts[7]) : nil,
+                paidInCash: cash
             )
         }
         return subs.isEmpty ? nil : subs
