@@ -136,7 +136,7 @@ enum CardPicker {
         let active = Set(cards.filter(\.isActive).map(\.id))
         return rules.filter {
             $0.status == .approved && ($0.kind == .info || $0.reward == nil) && $0.kind != .base && !$0.merchants.isEmpty
-                && active.contains($0.cardId) && CardRewards.isValid($0, on: date)
+                && active.contains($0.cardId) && CardRewards.appliesOn($0, on: date)
         }
     }
 
@@ -247,7 +247,7 @@ enum CardPicker {
         }
     }
 
-    /// Approved, rated, valid today, on an active card, cap not used up.
+    /// Approved, rated, valid today (and on today's day of the week), on an active card, cap not used up.
     private static func eligible(cards: [CreditCard], rules: [CardRule], capGroups: [CapGroup],
                                  usage: CardRewards.CapUsage, date: Date) -> [CardRule] {
         let active = Set(cards.filter(\.isActive).map(\.id))
@@ -256,7 +256,7 @@ enum CardPicker {
         }.map(\.id))
         return rules.filter {
             $0.status == .approved && $0.kind != .info && $0.reward != nil && active.contains($0.cardId)
-                && CardRewards.isValid($0, on: date) && !($0.capGroupId.map(exhausted.contains) ?? false)
+                && CardRewards.appliesOn($0, on: date) && !($0.capGroupId.map(exhausted.contains) ?? false)
         }
     }
 

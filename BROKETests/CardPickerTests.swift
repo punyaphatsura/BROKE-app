@@ -224,6 +224,18 @@ struct CardPickerTests {
         #expect(([p.top].compactMap { $0 } + p.others).map(\.card.name) == ["C4", "C1", "C3", "C2"])
     }
 
+    @Test func pick_leavesOutAPromoForOtherDaysOfTheWeek() {
+        // `now` is Saturday 12 Dec 2026.
+        var friday = rule(one, .promo, .grocery, merchants: ["Tops"], .cashbackPercent(20))
+        friday.weekdays = [6]
+        var weekend = friday
+        weekend.id = UUID()
+        weekend.weekdays = [7, 1]
+        let p = pick(topsRules + [friday, weekend], answers: [CardPicker.merchantId(friday): 0.95, CardPicker.merchantId(weekend): 0.95])
+        #expect(p.top?.rule == weekend)
+        #expect(!p.others.contains { $0.rule == friday })
+    }
+
     @Test func noAnswer_promoDropped() {
         let p = pick(topsRules, answers: [CardPicker.merchantId(topsRules[2]): 0.1])
         #expect(!([p.top].compactMap { $0 } + p.others).contains { $0.rule == topsRules[2] })

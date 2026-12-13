@@ -419,6 +419,7 @@ struct PromoDetailSheet: View {
         var terms: [String] = []
         if rule.requiresRegistration { terms.append(Self.registration) }
         if rule.redeemsPoints == true { terms.append("ต้องแลกคะแนนก่อนรับ") }
+        if let weekdays = rule.weekdays { terms.append(PromoLine.days(weekdays)) }
         if rule.stacksOnBase { terms.append("ได้เพิ่มจากอัตราปกติ") }
         if let min = rule.minSpendPerTxn { terms.append("ขั้นต่ำ \(CardFormat.baht(min)) ต่อครั้ง") }
         if let id = rule.capGroupId, let cap = cardStore.capGroups.first(where: { $0.id == id }) {

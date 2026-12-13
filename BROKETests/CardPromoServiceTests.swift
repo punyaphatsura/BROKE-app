@@ -170,6 +170,19 @@ struct CardPromoServiceTests {
         #expect(f.rules[2].capGroupId == nil)
     }
 
+    @Test func parse_readsTheDaysOfTheWeek_mondayToSundayAsCalendarWeekdays() throws {
+        #expect(try promo(#""cashback_percent":5,"days":["fri"]"#).weekdays == [6])
+        #expect(try promo(#""cashback_percent":5,"days":["sat","SUN"]"#).weekdays == [1, 7])
+        #expect(try promo(#""cashback_percent":5,"days":["someday"]"#).weekdays == nil)
+        #expect(try promo(#""cashback_percent":5,"days":null"#).weekdays == nil)
+    }
+
+    @Test func parse_aPromoAtUnnamedParticipatingShops_isShownNotRanked() throws {
+        #expect(try promo(#""discount_percent":12,"whole_category":false"#).kind == .info)
+        #expect(try promo(#""discount_percent":12,"whole_category":true"#).kind == .promo)
+        #expect(try promo(#""discount_percent":12,"whole_category":false,"merchants":["Agoda"]"#).kind == .promo)
+    }
+
     @Test func parse_anOfferForNewCardholders_isLeftOut() throws {
         let f = try CardPromoService.parse("""
         {"rules":[{"kind":"info","spend_category":"other","fixed_thb":2000,"new_cardholder_offer":true,"note_th":"สมัครใหม่รับ 2,000"},
@@ -463,10 +476,13 @@ struct CardPromoServiceTests {
         #expect(conv.contains("redeems_points"))
         #expect(conv.contains("new_cardholder_offer"))
         #expect(conv.contains("\"discount_percent\":number|null"))
+        #expect(conv.contains("\"days\":[string]|null"))
+        #expect(conv.contains("whole_category"))
         #expect(conv.contains("One benefit is one rule"))
         let search = CardPromoService.searchPrompt(searchName: "X", includeBase: false, month: month)
         #expect(search.contains("แยกต่อร้าน"))
         #expect(search.contains("ต้องแลกคะแนนก่อนไหม"))
+        #expect(search.contains("เฉพาะบางวัน"))
         #expect(search.contains("3 เท่าของปกติ"))
         #expect(search.contains("ไม่เอาโปรสำหรับคนสมัครบัตรใหม่"))
     }

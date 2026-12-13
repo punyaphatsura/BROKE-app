@@ -140,6 +140,8 @@ struct CardRule: Identifiable, Codable, Equatable {
     var capGroupId: String?
     var validFrom: Date?
     var validTo: Date?
+    /// Calendar weekdays the rule applies on (1 Sunday … 7 Saturday); nil on every day.
+    var weekdays: [Int]?
     var requiresRegistration: Bool = false
     /// true: the reward is had by redeeming points (points for cashback credit), not earned by the spend.
     /// nil on rules fetched before this was asked.

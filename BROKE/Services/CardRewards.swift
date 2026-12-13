@@ -68,6 +68,12 @@ enum CardRewards {
         return true
     }
 
+    /// Valid on `date` and, for a rule limited to some days of the week, on one of them.
+    static func appliesOn(_ rule: CardRule, on date: Date, calendar: Calendar = .current) -> Bool {
+        isValid(rule, on: date, calendar: calendar)
+            && (rule.weekdays.map { $0.contains(calendar.component(.weekday, from: date)) } ?? true)
+    }
+
     /// Reward rate in percent: cashback or discount %, or `pointsPerTHB × pointValueTHB × 100`.
     /// `nil` when the rule has no reward, or pays points and the card has no point value.
     static func ratePercent(_ rule: CardRule, card: CreditCard) -> Double? {
@@ -93,7 +99,7 @@ enum CardRewards {
         let eligible: [(rule: CardRule, rate: Double)] = rules.compactMap { rule in
             guard rule.status == .approved, rule.kind != .info, rule.cardId == card.id,
                   let rate = ratePercent(rule, card: card),
-                  isValid(rule, on: spend.date, calendar: calendar),
+                  appliesOn(rule, on: spend.date, calendar: calendar),
                   (rule.minSpendPerTxn ?? 0) <= spend.amount,
                   !(rule.capGroupId.map(exhausted.contains) ?? false) else { return nil }
             return (rule, rate)
@@ -231,7 +237,7 @@ enum CardRewards {
             guard rule.kind == .promo, !rule.merchants.isEmpty, rule.status == .approved,
                   let card = active.first(where: { $0.id == rule.cardId }),
                   ratePercent(rule, card: card) != nil,
-                  isValid(rule, on: date, calendar: calendar) else { return false }
+                  appliesOn(rule, on: date, calendar: calendar) else { return false }
             return !(rule.capGroupId.map(exhausted.contains) ?? false)
         }
         let rows = SpendCategory.allCases.compactMap {

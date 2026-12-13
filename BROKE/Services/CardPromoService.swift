@@ -218,7 +218,7 @@ final class CardPromoService {
             q += " และอัตราเงินคืน/คะแนนสะสมปกติของบัตร มูลค่าคะแนนต่อบาท และเงื่อนไขเพดานเงินคืนหรือคะแนนต่อรอบสเตตเมนต์"
         }
         q += " ไม่เอาโปรที่หมดเขตไปแล้ว แต่ละโปรบอกให้ครบ: ชื่อโปร สิ่งที่ได้ของแต่ละร้านตามที่ธนาคารเขียน (ส่วนลดทันที เงินคืน คะแนน หรือของแถม"
-            + " เช่น ลด 10% เงินคืน 15% 3 คะแนนทุก 25 บาท หรือ 3 เท่าของปกติ) ต้องแลกคะแนนก่อนไหม ร้านที่ร่วมรายการ ยอดใช้จ่ายขั้นต่ำ"
+            + " เช่น ลด 10% เงินคืน 15% 3 คะแนนทุก 25 บาท หรือ 3 เท่าของปกติ) ต้องแลกคะแนนก่อนไหม ใช้ได้ทุกวันหรือเฉพาะบางวัน รายชื่อร้านที่ร่วมรายการ ยอดใช้จ่ายขั้นต่ำ"
             + " เพดานต่อเดือนและตลอดโปร (เป็นยอดใช้จ่ายหรือเป็นเงินคืน นับรวมทุกร้านหรือแยกต่อร้าน)"
             + " วิธีลงทะเบียน (เช่น รหัส SMS และเบอร์ที่ส่ง หรือแอป) ได้เงินคืนหรือคะแนนเมื่อไร ข้อยกเว้น และวันที่โปรเริ่มและสิ้นสุดพร้อมปี"
         return q
@@ -283,13 +283,15 @@ final class CardPromoService {
         points_program is the short name of the points paid (for example "The 1", "UOB", "PointX"); null for cashback.
         redeems_points is true when the cardholder gets the reward by redeeming points (แลกคะแนน for cashback credit or a discount), false when the spend itself earns it.
         new_cardholder_offer is true for an offer to people who apply for a new card (a sign-up or welcome gift or credit).
+        days lists the days of the week the reward is limited to, as three-letter English names ("ทุกวันศุกร์" is ["fri"], "เสาร์-อาทิตย์" is ["sat","sun"]); null when it applies every day. Rates that differ by day are separate rules.
+        whole_category, for a rule with no named shops, is true when it applies at every shop in its category, to all spending, or in a category the cardholder picks; false when it applies only at participating shops or platforms the sources do not list.
         Caps: copy each cap as stated. cap_reward_thb is the most reward in baht in one cap period; cap_spend_thb is the most spend counted, in baht. Leave a cap stated in points null. Rules that share one cap share one cap_group name. When each shop has the cap on its own (per shop, per merchant), set cap_per_shop to true and give one shop's cap. State the cap and its period in details_md.
         One benefit is one rule: when several pages state the same benefit (the card's benefits page and a campaign page), return it once, with the campaign's dates when they are stated. A bonus with its own condition, such as a birthday-month rate, is a rule of its own.
 
         For each rule: valid_to_th is the end date exactly as written in the findings, including its year, null if not stated; title_th is the promotion's own name as the bank titles it; registration_th is how to register exactly as stated (SMS keyword and number, app, website), null if none; note_th is one short summary line, then each key condition or exclusion on its own line starting with "• "; source is the marker number of the page the rule came from, null if unmarked; details_md is a thorough Thai summary of everything the findings say about this promotion, as Markdown: bold section lines such as **ได้อะไร**, **ร้านที่ร่วม**, **เงื่อนไข**, **ลงทะเบียน**, **ได้รับเมื่อไร**, **ข้อยกเว้น**, each followed by lines starting with "• ", with amounts and dates in **bold**, only sections the findings support, and the [n] markers kept after the facts they support.
 
         Return ONLY the JSON, with no markdown and no other text, in exactly this shape:
-        {"statement_day": int|null, "point_value_thb": number|null, "rules": [{"kind":"base|promo|info","spend_category":"dining|grocery|online|fuel|travel|transport|entertainment|departmentStore|overseas|other","merchants":[string],"discount_percent":number|null,"cashback_percent":number|null,"points":number|null,"per_thb":number|null,"times_base":number|null,"fixed_thb":number|null,"points_program":string|null,"redeems_points":bool,"new_cardholder_offer":bool,"stacks_on_base":bool,"min_spend_per_txn":number|null,"cap_group":string|null,"cap_reward_thb":number|null,"cap_spend_thb":number|null,"cap_per_shop":bool,"valid_from":"yyyy-MM-dd"|null,"valid_to":"yyyy-MM-dd"|null,"valid_to_th":string|null,"requires_registration":bool,"title_th":string|null,"registration_th":string|null,"note_th":string,"details_md":string|null,"source":int|null}]}
+        {"statement_day": int|null, "point_value_thb": number|null, "rules": [{"kind":"base|promo|info","spend_category":"dining|grocery|online|fuel|travel|transport|entertainment|departmentStore|overseas|other","merchants":[string],"discount_percent":number|null,"cashback_percent":number|null,"points":number|null,"per_thb":number|null,"times_base":number|null,"fixed_thb":number|null,"points_program":string|null,"redeems_points":bool,"new_cardholder_offer":bool,"days":[string]|null,"whole_category":bool,"stacks_on_base":bool,"min_spend_per_txn":number|null,"cap_group":string|null,"cap_reward_thb":number|null,"cap_spend_thb":number|null,"cap_per_shop":bool,"valid_from":"yyyy-MM-dd"|null,"valid_to":"yyyy-MM-dd"|null,"valid_to_th":string|null,"requires_registration":bool,"title_th":string|null,"registration_th":string|null,"note_th":string,"details_md":string|null,"source":int|null}]}
         """
         return p
     }
@@ -313,6 +315,8 @@ final class CardPromoService {
         var times_base: Double?
         var points_program: String?
         var redeems_points: Bool?
+        var whole_category: Bool?
+        var days: [String]?
         var new_cardholder_offer: Bool?
         var stacks_on_base: Bool?
         var min_spend_per_txn: Double?
@@ -345,6 +349,8 @@ final class CardPromoService {
         guard cal.component(.year, from: d) > 2400 else { return d }
         return cal.date(byAdding: .year, value: -543, to: d)
     }
+
+    private static let weekdayNumbers = ["sun": 1, "mon": 2, "tue": 3, "wed": 4, "thu": 5, "fri": 6, "sat": 7]
 
     /// The rate a rule pays, from the reward as the bank states it; `broken` when a stated number is not positive.
     /// A percent over 100 is an amount put in the rate field (a 2,000 baht credit read as 2000%): no rate.
@@ -428,6 +434,8 @@ final class CardPromoService {
             let (reward, broken) = Self.reward(raw, everyday: fetchedEveryday ?? everyday)
             rule.reward = reward
             rule.redeemsPoints = raw.redeems_points
+            let weekdays = Set((raw.days ?? []).compactMap { Self.weekdayNumbers[$0.lowercased()] })
+            rule.weekdays = weekdays.isEmpty ? nil : weekdays.sorted()
             rule.pointsProgram = raw.points_program
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .flatMap { $0.isEmpty ? nil : $0 }
@@ -449,6 +457,8 @@ final class CardPromoService {
             // A promo with no rate to rank (a fixed amount, a monthly spend target, a multiple of an unknown
             // everyday rate) is shown, not ranked. One with a broken rate stays a promo and is dropped as before.
             if rule.kind == .promo && reward == nil && !broken { rule.kind = .info }
+            // A promo at participating shops the sources do not list cannot be matched to a shop: shown, not ranked.
+            if rule.kind == .promo && rule.merchants.isEmpty && raw.whole_category == false { rule.kind = .info }
             rule.requiresRegistration = raw.requires_registration ?? false
             rule.note = raw.note_th ?? ""
             rule.title = Self.nonBlank(raw.title_th)

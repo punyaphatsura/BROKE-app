@@ -57,6 +57,7 @@ struct PromoLine: Equatable {
             place = rule.spendCategory.thaiName
         }
         if rule.redeemsPoints == true { pieces.append("ต้องแลกคะแนน") }
+        if let weekdays = rule.weekdays { pieces.append(days(weekdays)) }
         if rule.stacksOnBase { pieces.append("บวกจากปกติ") }
         if let min = rule.minSpendPerTxn { pieces.append("ขั้นต่ำ \(CardFormat.baht(min))/ครั้ง") }
         if let id = rule.capGroupId, let cap = capGroups.first(where: { $0.id == id }) {
@@ -71,6 +72,15 @@ struct PromoLine: Equatable {
             : pieces.joined(separator: " · ")
         return PromoLine(place: place, condition: condition, needsRegistration: rule.requiresRegistration,
                          amount: amount(rule))
+    }
+
+    /// "เฉพาะวันศุกร์" for one day; "เฉพาะวัน ส. อา." for several, Monday first.
+    static func days(_ weekdays: [Int]) -> String {
+        let names = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"]
+        let short = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."]
+        let valid = weekdays.filter { (1...7).contains($0) }
+        if valid.count == 1 { return "เฉพาะวัน" + names[valid[0] - 1] }
+        return "เฉพาะวัน " + valid.sorted { ($0 + 5) % 7 < ($1 + 5) % 7 }.map { short[$0 - 1] }.joined(separator: " ")
     }
 
     /// The reward as the bank states it; nil for an info rule with no rate.

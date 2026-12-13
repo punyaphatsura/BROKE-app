@@ -26,6 +26,14 @@ struct PromoLineTests {
         #expect(PromoLine.amount(rule(reward: .discountPercent(10))) == PromoLine.Amount(value: "10%", per: "ส่วนลด"))
     }
 
+    @Test func days_oneDayByName_severalShortMondayFirst() {
+        #expect(PromoLine.days([6]) == "เฉพาะวันศุกร์")
+        #expect(PromoLine.days([1, 7]) == "เฉพาะวัน ส. อา.")
+        var r = rule()
+        r.weekdays = [6]
+        #expect(PromoLine.make(r, capGroups: [], now: now).condition.contains("เฉพาะวันศุกร์"))
+    }
+
     @Test func redemption_isSaidInTheCondition() {
         var r = rule()
         r.redeemsPoints = true
