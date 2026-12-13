@@ -9,7 +9,7 @@ import Combine
 /// Runs the automatic monthly promo fetch and manual refreshes, one card at a time.
 @MainActor final class PromoRefresher: ObservableObject {
     enum CardRunState: Equatable { case loading, done(count: Int), failed(String) }
-    typealias FetchClosure = (_ card: CreditCard, _ includeBase: Bool, _ everyday: Reward?, _ month: Date) async throws -> PromoFetch
+    typealias FetchClosure = (PromoFetchRequest) async throws -> PromoFetch
 
     @Published private(set) var states: [UUID: CardRunState] = [:]
     @Published private(set) var isRunning = false
@@ -26,7 +26,7 @@ import Combine
 
     init(cardStore: CardStore,
          autoFetchDisabled: Bool = PromoRefresher.defaultAutoFetchDisabled,
-         fetch: @escaping FetchClosure = { try await CardPromoService().fetch(card: $0, includeBase: $1, everyday: $2, month: $3) }) {
+         fetch: @escaping FetchClosure = { try await CardPromoService().fetch($0) }) {
         self.cardStore = cardStore
         self.autoFetchDisabled = autoFetchDisabled
         self.fetch = fetch
@@ -55,6 +55,16 @@ import Combine
         await run([card], now: now, automatic: false)
     }
 
+    /// Where the card's base rates and standing benefits (promos with no end date) came from: its own pages on the
+    /// bank's site, since a standing benefit is kept only from one. At most two.
+    static func cardPages(_ cardId: UUID, rules: [CardRule]) -> [String] {
+        var pages: [String] = []
+        for rule in rules where rule.cardId == cardId && (rule.kind == .base || rule.validTo == nil) {
+            if let url = rule.sourceURL, url.hasPrefix("http"), !pages.contains(url) { pages.append(url) }
+        }
+        return Array(pages.prefix(2))
+    }
+
     func refreshCostTHB(costPerFetch: Double) -> Double {
         Double(cardStore.cards.filter(\.isActive).count) * costPerFetch
     }
@@ -69,10 +79,12 @@ import Combine
             let base = cardStore.approvedRules.filter { $0.cardId == card.id && $0.kind == .base }
             let includeBase = base.isEmpty
             let everyday = base.first { $0.spendCategory == .other && $0.merchants.isEmpty }?.reward
+            let request = PromoFetchRequest(card: card, includeBase: includeBase, everyday: everyday,
+                                            cardPages: Self.cardPages(card.id, rules: cardStore.rules), month: now)
             // Stamp first so a killed app does not bill the same card again on relaunch.
             if automatic { cardStore.markAttempted([card.id], day: day) }
             do {
-                let result = try await fetch(card, includeBase, everyday, now)
+                let result = try await fetch(request)
                 cardStore.applyFetch(result, month: CardStore.monthKey(now), now: now)
                 states[card.id] = .done(count: cardStore.listedRules(for: card.id, on: now).count)
             } catch {

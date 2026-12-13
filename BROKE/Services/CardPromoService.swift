@@ -6,12 +6,22 @@
 import FirebaseAILogic
 import Foundation
 
+/// What one card's promo fetch needs: whether to ask for base rates, the stored everyday rate (for promos stated as a
+/// multiple of it, "x3"), and the card's own pages on the bank's site, read on every fetch whatever the search finds.
+struct PromoFetchRequest {
+    let card: CreditCard
+    let includeBase: Bool
+    let everyday: Reward?
+    let cardPages: [String]
+    let month: Date
+}
+
 /// Two Gemini calls per card: a Google Search grounded lookup, then a JSON conversion. Results are stored as approved via `CardStore.applyFetch`, and the owner can hide them.
 final class CardPromoService {
     private static let bangkok = TimeZone(identifier: "Asia/Bangkok")!
 
-    /// `everyday` is the card's stored everyday rate, for promos stated as a multiple of it ("x3").
-    func fetch(card: CreditCard, includeBase: Bool, everyday: Reward?, month: Date) async throws -> PromoFetch {
+    func fetch(_ request: PromoFetchRequest) async throws -> PromoFetch {
+        let card = request.card, includeBase = request.includeBase, month = request.month
         let ai = FirebaseAI.firebaseAI(backend: .googleAI())
         do {
             // Step 1: grounded natural-language search (no format instructions, they suppress search).
@@ -31,9 +41,14 @@ final class CardPromoService {
             let findings = Self.cite(text, supports: supports)
 
             // Read the pages behind the markers: search snippets miss shop lists and caps the pages spell out.
-            let pages = await Self.load((metadata?.groundingChunks ?? []).map { $0.web?.uri ?? "" })
+            // The card's own pages follow, numbered after them: the search often misses the card's standing benefits.
+            let chunkPages = await Self.load((metadata?.groundingChunks ?? []).map { $0.web?.uri ?? "" })
+            let found = Set(chunkPages.map(\.uri))
+            let ownPages = await Self.load(request.cardPages.filter { !found.contains($0) })
+            let pages = chunkPages + ownPages
             let chunkURIs = pages.map(\.uri)
-            let section = Self.pagesSection(pages)
+            let ownNumbers = ownPages.indices.map { chunkPages.count + $0 + 1 }
+            let section = Self.pagesSection(pages, first: Set(ownNumbers))
 
             // Step 2: convert findings to JSON, no tools.
             let converter = ai.generativeModel(
@@ -41,16 +56,17 @@ final class CardPromoService {
                 generationConfig: GenerationConfig(responseMIMEType: "application/json"))
             let convResponse = try await converter.generateContent(
                 Self.conversionPrompt(searchName: card.searchName, includeBase: includeBase, month: month,
-                                      findings: findings, pages: section.text))
+                                      findings: findings, pages: section.text,
+                                      cardPages: ownNumbers.filter(section.numbers.contains)))
             guard let json = convResponse.text else {
                 throw NSError(domain: "CardPromo", code: 1, userInfo: [NSLocalizedDescriptionKey: "อ่านผลโปรไม่สำเร็จ · ลองอีกครั้ง"])
             }
             var fetch = try Self.parse(json, cardId: card.id, month: month, sourceURIs: chunkURIs, readPages: section.numbers,
-                                  everyday: everyday, includeBase: includeBase)
+                                  everyday: request.everyday, includeBase: includeBase)
             fetch.sources = zip(metadata?.groundingChunks ?? [], chunkURIs).compactMap { chunk, uri in
                 guard let web = chunk.web, !uri.isEmpty else { return nil }
                 return PromoSource(title: web.title ?? uri, uri: uri)
-            }
+            } + ownPages.filter { $0.text != nil }.map { PromoSource(title: $0.uri, uri: $0.uri) }
             fetch.searchSuggestionsHTML = metadata?.searchEntryPoint?.renderedContent
             return fetch
         } catch let error as NSError where error.domain == "CardPromo" || error.domain == "CardPromoParse" {
@@ -181,11 +197,14 @@ final class CardPromoService {
 
     /// The pages' text for the conversion, numbered like the [n] markers, until `budget` characters of text are used;
     /// and the numbers of the pages it holds.
-    static func pagesSection(_ pages: [(uri: String, text: String?)], budget: Int = 50_000) -> (text: String, numbers: Set<Int>) {
+    /// Pages numbered from 1 in their order, the `first` numbers taken first, until `budget` characters are used.
+    static func pagesSection(_ pages: [(uri: String, text: String?)], budget: Int = 50_000,
+                             first: Set<Int> = []) -> (text: String, numbers: Set<Int>) {
         var used = 0
         var parts: [String] = []
         var numbers = Set<Int>()
-        for (i, page) in pages.enumerated() {
+        let numbered = Array(pages.enumerated())
+        for (i, page) in numbered.filter({ first.contains($0.offset + 1) }) + numbered.filter({ !first.contains($0.offset + 1) }) {
             guard let text = page.text else { continue }
             if used + text.count > budget { break }
             used += text.count
@@ -224,7 +243,9 @@ final class CardPromoService {
         return q
     }
 
-    static func conversionPrompt(searchName: String, includeBase: Bool, month: Date, findings: String, pages: String = "") -> String {
+    /// `cardPages` are the numbers of the card's own pages among `pages`.
+    static func conversionPrompt(searchName: String, includeBase: Bool, month: Date, findings: String, pages: String = "",
+                                 cardPages: [Int] = []) -> String {
         var p = """
         Convert the following search findings into JSON.
         Use only facts present in the findings; omit anything not stated. Write Thai characters directly, never \\u escapes.
@@ -241,6 +262,14 @@ final class CardPromoService {
 
 
             Pages: the text of the web pages behind the markers, numbered the same. Use them to complete the promotions in the findings: every named participating shop, caps, minimum spend, registration and exclusions. Also return current promotions the pages state that the findings missed. A promotion with no stated end date (a standing card benefit) may come only from the bank's own page, never from an article, news or comparison site, and its source is that page's number. Mark facts taken from a page with its number.
+            """
+            if !cardPages.isEmpty {
+                p += "\nThe card's own pages on the bank's site, read on every fetch: \(cardPages.map { "[\($0)]" }.joined(separator: ", "))."
+                    + " Return the standing benefits they state (bonus rates on a category the cardholder picks, birthday bonuses,"
+                    + " standing cashback at named shops) even when the findings miss them."
+            }
+            p += """
+
 
             \(pages)
             """

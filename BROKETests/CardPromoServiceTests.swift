@@ -476,6 +476,21 @@ struct CardPromoServiceTests {
         #expect(CardPromoService.pagesSection([("https://b", nil)]).text == "")
     }
 
+    @Test func pagesSection_putsTheCardsOwnPagesFirst_keepingTheirNumbers() {
+        let pages: [(uri: String, text: String?)] = [("https://a", "AAAA"), ("https://b", "BBBB"), ("https://bank", "CARD")]
+        let section = CardPromoService.pagesSection(pages, budget: 9, first: [3])
+        #expect(section.text == "[3] https://bank\nCARD\n\n[1] https://a\nAAAA")
+        #expect(section.numbers == [1, 3])
+    }
+
+    @Test func conversionPrompt_namesTheCardsOwnPages_onlyWhenRead() {
+        let with = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F",
+                                                     pages: "[4] https://bank\nCARD", cardPages: [4])
+        #expect(with.contains("The card's own pages on the bank's site, read on every fetch: [4]."))
+        let none = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F", pages: "[1] x")
+        #expect(!none.contains("The card's own pages"))
+    }
+
     @Test func conversionPrompt_includesPages_onlyWhenGiven() {
         let with = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F", pages: "[1] https://a\nPAGE-TEXT")
         #expect(with.contains("PAGE-TEXT"))
