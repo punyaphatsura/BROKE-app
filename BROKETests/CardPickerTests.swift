@@ -102,6 +102,45 @@ struct CardPickerTests {
         #expect(CardPicker.state(tops) == .object(["shop": .object(["name": .string("Tops"), "kind": .string("ซูเปอร์มาร์เก็ต")])]))
     }
 
+    // MARK: - Perks: a gift at a named shop, shown on its card's row, never ranked
+
+    private var crownDish: CardRule {
+        var r = CardRule(cardId: pickJcb.id, kind: .info, spendCategory: .dining, merchants: ["ISSHIN", "KAPPO YUME"], reward: nil)
+        r.title = "JCB Crown Dining"
+        r.minSpendPerTxn = 1500
+        return r
+    }
+
+    @Test func questions_askAboutAPerkThatNamesShops_only() {
+        var categoryPerk = CardRule(cardId: pickJcb.id, kind: .info, spendCategory: .dining, reward: nil)
+        categoryPerk.title = "Super & Dining"
+        let perk = crownDish
+        let qs = CardPicker.questions(shop: tops, cards: [one, pref, jcb], rules: topsRules + [perk, categoryPerk], date: now)
+        #expect(qs[CardPicker.merchantId(perk)] != nil)
+        #expect(qs[CardPicker.merchantId(categoryPerk)] == nil)
+    }
+
+    @Test func pick_attachesASurePerkToItsCard_withoutRankingIt() {
+        let perk = crownDish
+        let p = pick(topsRules + [perk], answers: [CardPicker.merchantId(perk): 0.95, CardPicker.merchantId(topsRules[2]): 0.98])
+        #expect(p.perks[jcb.id] == perk)
+        #expect(p.perks.count == 1)
+        #expect(p.top?.card == pref)
+        #expect(!([p.top].compactMap { $0 } + p.others).contains { $0.rule == perk })
+    }
+
+    @Test func pick_leavesOutUnsureHiddenAndExpiredPerks() {
+        let perk = crownDish
+        var hidden = perk
+        hidden.status = .hidden
+        var expired = perk
+        expired.validTo = Calendar.current.date(byAdding: .day, value: -2, to: now)
+        #expect(pick(topsRules + [perk], answers: [CardPicker.merchantId(perk): 0.5]).perks.isEmpty)
+        #expect(pick(topsRules + [perk], answers: [CardPicker.merchantId(perk): 0.95]).perks[jcb.id] == perk)
+        #expect(pick(topsRules + [hidden], answers: [CardPicker.merchantId(hidden): 0.95]).perks.isEmpty)
+        #expect(pick(topsRules + [expired], answers: [CardPicker.merchantId(expired): 0.95]).perks.isEmpty)
+    }
+
     @Test func tops_merchantPromoBeatsHigherEverydayRates() {
         let p = pick(topsRules, answers: [CardPicker.merchantId(topsRules[2]): 0.98])
         #expect(p.top?.card == pref)

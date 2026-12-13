@@ -42,9 +42,15 @@ struct CardPickView: View {
                     if line.needsRegistration || !line.condition.isEmpty {
                         conditionText(line).font(.jakarta(13)).padding(.top, 4)
                     }
+                    if let perk = pick.perks[top.card.id] {
+                        Text(PromoLine.perk(perk, amount: amount))
+                            .font(.jakarta(13, .semibold))
+                            .foregroundStyle(theme.accentText)
+                            .padding(.top, 6)
+                    }
                     HStack(spacing: 8) {
                         Circle().fill(theme.income).frame(width: 8, height: 8)
-                        Text(pick.isPinned ? "คุณเลือกใบนี้ไว้สำหรับร้านนี้" : top.reason)
+                        Text(pick.isPinned ? "คุณเลือกใบนี้ไว้สำหรับร้านนี้" : reason(top))
                             .font(.jakarta(12.5))
                             .foregroundStyle(theme.muted)
                     }
@@ -78,10 +84,16 @@ struct CardPickView: View {
             CardArtView(card: option.card, size: CGSize(width: 50, height: 32))
             VStack(alignment: .leading, spacing: 1) {
                 Text(option.card.shortName).font(.jakarta(14.5, .semibold)).foregroundStyle(theme.ink).lineLimit(1)
-                Text(option.isSure ? option.reason : maybeText(option))
+                Text(option.isSure ? reason(option) : maybeText(option))
                     .font(.jakarta(12.5))
                     .foregroundStyle(option.isSure ? theme.muted : theme.warnFg)
                     .lineLimit(1)
+                if let perk = pick.perks[option.card.id] {
+                    Text(PromoLine.perk(perk, amount: self.amount))
+                        .font(.jakarta(12.5, .semibold))
+                        .foregroundStyle(theme.accentText)
+                        .lineLimit(2)
+                }
             }
             Spacer(minLength: 0)
             if let amount {
@@ -96,6 +108,11 @@ struct CardPickView: View {
         .padding(.vertical, 10)
         .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
         .accessibilityElement(children: .combine)
+    }
+
+    /// The option's reason; a card with a gift at this shop has a shop promo, so its everyday rate is just "อัตราปกติ".
+    private func reason(_ option: CardPicker.Option) -> String {
+        option.tier == .everyday && pick.perks[option.card.id] != nil ? "อัตราปกติ" : option.reason
     }
 
     /// Why an option is only "อาจใช้ได้": the bill may not reach its minimum, or Jev was unsure.

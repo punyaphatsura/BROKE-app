@@ -32,6 +32,8 @@ enum CardPicker {
         /// One sure option per other card, best first, then the unsure options that would beat their card's sure one.
         let others: [Option]
         let isPinned: Bool
+        /// Per card, a gift promo (no rate to rank) that Jev is sure covers the shop, such as a free dish.
+        var perks: [UUID: CardRule] = [:]
 
         /// The best option left unsure by a minimum spend: the one a bill amount would settle.
         var waitingOnAmount: Option? {
@@ -80,19 +82,33 @@ enum CardPicker {
                     questions[categoryId(chosen)] = JevNoul(instructions: .string("Is `shop` \(description)?"))
                 }
             } else if !rule.merchants.isEmpty {
-                questions[merchantId(rule)] = JevNoul(
-                    instructions: .object([
-                        "question": .string("Is `shop` one of these merchants, or a branch of one of them?"),
-                        "merchants": .array(rule.merchants.map(JSONValue.string)),
-                    ]),
-                    criteria: .init(
-                        true: "The shop is the same business as one of the listed merchants, or one of its branches or store formats.",
-                        false: "The shop is a different business, even if it sells similar things, such as a different restaurant when the list names restaurant chains."))
+                questions[merchantId(rule)] = merchantNoul(rule)
             } else if let description = categoryDescriptions[rule.spendCategory] {
                 questions[categoryId(rule.spendCategory)] = JevNoul(instructions: .string("Is `shop` \(description)?"))
             }
         }
+        for rule in perkRules(cards: cards, rules: rules, date: date) { questions[merchantId(rule)] = merchantNoul(rule) }
         return questions
+    }
+
+    private static func merchantNoul(_ rule: CardRule) -> JevNoul {
+        JevNoul(
+            instructions: .object([
+                "question": .string("Is `shop` one of these merchants, or a branch of one of them?"),
+                "merchants": .array(rule.merchants.map(JSONValue.string)),
+            ]),
+            criteria: .init(
+                true: "The shop is the same business as one of the listed merchants, or one of its branches or store formats.",
+                false: "The shop is a different business, even if it sells similar things, such as a different restaurant when the list names restaurant chains."))
+    }
+
+    /// Approved promos with no rate that name their shops, valid today, on an active card: shown, never ranked.
+    private static func perkRules(cards: [CreditCard], rules: [CardRule], date: Date) -> [CardRule] {
+        let active = Set(cards.filter(\.isActive).map(\.id))
+        return rules.filter {
+            $0.status == .approved && ($0.kind == .info || $0.reward == nil) && $0.kind != .base && !$0.merchants.isEmpty
+                && active.contains($0.cardId) && CardRewards.isValid($0, on: date)
+        }
     }
 
     /// Categories Jev is asked about; `other` and `overseas` are decided in code.
@@ -137,10 +153,17 @@ enum CardPicker {
                 unsure.append(maybe)
             }
         }
+        var perks: [UUID: CardRule] = [:]
+        for rule in perkRules(cards: cards, rules: rules, date: date)
+        where perks[rule.cardId] == nil && (answers[merchantId(rule)] ?? 0) >= yes {
+            perks[rule.cardId] = rule
+        }
         let ranked = sorted(sure)
         let pinned = ranked.first { $0.card.id == pinnedCardId }
-        guard let top = pinned ?? ranked.first else { return Pick(top: nil, others: sorted(unsure), isPinned: false) }
-        return Pick(top: top, others: ranked.filter { $0 != top } + sorted(unsure), isPinned: pinned != nil)
+        guard let top = pinned ?? ranked.first else {
+            return Pick(top: nil, others: sorted(unsure), isPinned: false, perks: perks)
+        }
+        return Pick(top: top, others: ranked.filter { $0 != top } + sorted(unsure), isPinned: pinned != nil, perks: perks)
     }
 
     /// The option for `rule` at probability `p`; nil below `no`.

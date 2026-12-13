@@ -24,6 +24,21 @@ struct PromoLine: Equatable {
         return c
     }()
 
+    /// A gift promo on its card's row: what it is, and its minimum against the bill when there is one.
+    static func perk(_ rule: CardRule, amount: Double?) -> String {
+        let firstNote = rule.note.split(separator: "\n").first
+            .map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "^•\\s*", with: "", options: .regularExpression) }
+        var text = "ของแถมที่ร้านนี้: " + (rule.title ?? firstNote ?? "")
+        if let minimum = rule.minSpendPerTxn, minimum > 0 {
+            switch amount {
+            case nil: text += " · ขั้นต่ำ \(CardFormat.baht(minimum))"
+            case let paid? where paid < minimum: text += " · ขาดอีก \(CardFormat.baht(minimum - paid))"
+            default: text += " · ยอดนี้ได้สิทธิ์"
+            }
+        }
+        return text
+    }
+
     static func make(_ rule: CardRule, capGroups: [CapGroup], now: Date) -> PromoLine {
         var pieces: [String] = []
         var noteIsPlace = false

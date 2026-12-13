@@ -118,4 +118,17 @@ struct PromoLineTests {
         let f = try CardPromoService.parse(json, cardId: cardId, month: now)
         #expect(f.rules[0].pointsProgram == "The 1")
     }
+
+    @Test func perk_namesTheGiftAndItsMinimumAgainstTheBill() {
+        var r = rule(.info, .dining, merchants: ["ISSHIN"], reward: nil)
+        r.title = "JCB Crown Dining"
+        r.minSpendPerTxn = 1500
+        #expect(PromoLine.perk(r, amount: nil) == "ของแถมที่ร้านนี้: JCB Crown Dining · ขั้นต่ำ 1,500฿")
+        #expect(PromoLine.perk(r, amount: 1400) == "ของแถมที่ร้านนี้: JCB Crown Dining · ขาดอีก 100฿")
+        #expect(PromoLine.perk(r, amount: 1600) == "ของแถมที่ร้านนี้: JCB Crown Dining · ยอดนี้ได้สิทธิ์")
+        r.minSpendPerTxn = nil
+        r.title = nil
+        r.note = "• รับฟรีขนมหวาน 1 จาน\n• เฉพาะทานที่ร้าน"
+        #expect(PromoLine.perk(r, amount: nil) == "ของแถมที่ร้านนี้: รับฟรีขนมหวาน 1 จาน")
+    }
 }
