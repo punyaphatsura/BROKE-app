@@ -78,9 +78,8 @@ import Combine
         let day = CardStore.dayKey(now)
         for (index, card) in cards.enumerated() {
             let base = cardStore.approvedRules.filter { $0.cardId == card.id && $0.kind == .base }
-            let includeBase = base.isEmpty
             let everyday = base.first { $0.spendCategory == .other && $0.merchants.isEmpty }?.reward
-            let request = PromoFetchRequest(card: card, includeBase: includeBase, everyday: everyday,
+            let request = PromoFetchRequest(card: card, everyday: everyday,
                                             cardPages: Self.cardPages(card, rules: cardStore.rules), month: now)
             // Stamp first so a killed app does not bill the same card again on relaunch.
             if automatic { cardStore.markAttempted([card.id], day: day) }

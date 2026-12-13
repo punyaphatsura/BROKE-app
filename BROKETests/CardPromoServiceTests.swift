@@ -160,7 +160,7 @@ struct CardPromoServiceTests {
         #expect(try promo(#""times_base":200"#, everyday: .cashbackPercent(1)).kind == .info)
     }
 
-    @Test func parse_aMultipleScalesTheStoredEverydayRate_elseTheOneInThisFetch() throws {
+    @Test func parse_aMultipleScalesTheEverydayRateInThisFetch_elseTheStoredOne() throws {
         func rate(_ r: CardRule?) -> Double? {
             if case .pointsPerTHB(let v)? = r?.reward { return v } else { return nil }
         }
@@ -173,8 +173,9 @@ struct CardPromoServiceTests {
         """
         let fetched = try CardPromoService.parse(json, cardId: cardId, month: month).rules
         #expect(abs((rate(fetched.last) ?? 0) - 0.6) < 1e-9)
-        let storedWins = try CardPromoService.parse(json, cardId: cardId, month: month, everyday: .pointsPerTHB(1.0 / 25)).rules
-        #expect(abs((rate(storedWins.last) ?? 0) - 0.12) < 1e-9)
+        // The rate read in this fetch wins over the stored one: a stored rate can be a past misreading.
+        let fetchedWins = try CardPromoService.parse(json, cardId: cardId, month: month, everyday: .pointsPerTHB(3)).rules
+        #expect(abs((rate(fetchedWins.last) ?? 0) - 0.6) < 1e-9)
         let unknown = try promo(#""times_base":3"#)
         #expect(unknown.reward == nil)
         #expect(unknown.kind == .info)
@@ -208,15 +209,9 @@ struct CardPromoServiceTests {
         #expect(try CardPromoService.parse(chosen, cardId: cardId, month: month, sourceURIs: ["https://a"], readPages: [1]).rules[0].kind == .promo)
     }
 
-    @Test func parse_baseRates_leftOutWhenNotAskedFor() throws {
-        let json = """
-        {"rules":[{"kind":"base","spend_category":"other","cashback_percent":3.33,"cap_reward_thb":100},
-        {"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"dining","cashback_percent":5}]}
-        """
-        let f = try CardPromoService.parse(json, cardId: cardId, month: month, includeBase: false)
-        #expect(f.rules.map(\.kind) == [.promo])
-        #expect(f.capGroups.isEmpty)
-        #expect(try CardPromoService.parse(json, cardId: cardId, month: month).rules.map(\.kind) == [.base, .promo])
+    @Test func prompts_askForTheBaseRatesOnEveryFetch() {
+        #expect(CardPromoService.searchPrompt(searchName: "X", month: month).contains("อัตราเงินคืน/คะแนนสะสมปกติของบัตร"))
+        #expect(CardPromoService.prompt(searchName: "X", month: month).contains("Also return the card's standing base earn rates"))
     }
 
     @Test func parse_anOfferForNewCardholders_isLeftOut() throws {
@@ -249,7 +244,7 @@ struct CardPromoServiceTests {
     }
 
     @Test func prompt_statesRewardUnits() {
-        let p = CardPromoService.prompt(searchName: "X", includeBase: false, month: Date())
+        let p = CardPromoService.prompt(searchName: "X", month: Date())
         #expect(p.contains("\"สูงสุด X5\" is times_base 5, never points"))
         #expect(p.contains("merchants holds shop or brand names only"))
         #expect(p.contains("\"card_page\": int|null"))
@@ -280,15 +275,13 @@ struct CardPromoServiceTests {
     }
 
     @Test func searchPrompt_hasCardName_noJSON() {
-        for base in [true, false] {
-            let p = CardPromoService.searchPrompt(searchName: "KBank Titanium", includeBase: base, month: Date())
-            #expect(p.contains("KBank Titanium"))
-            #expect(!p.lowercased().contains("json"))
-        }
+        let p = CardPromoService.searchPrompt(searchName: "KBank Titanium", month: Date())
+        #expect(p.contains("KBank Titanium"))
+        #expect(!p.lowercased().contains("json"))
     }
 
     @Test func conversionPrompt_hasFindingsAndShape() {
-        let p = CardPromoService.conversionPrompt(searchName: "X", includeBase: true, month: Date(), findings: "FINDINGS-123")
+        let p = CardPromoService.conversionPrompt(searchName: "X", month: Date(), findings: "FINDINGS-123")
         #expect(p.contains("FINDINGS-123"))
         #expect(p.contains("\"rules\""))
         #expect(p.contains("never \\u escapes"))
@@ -307,7 +300,7 @@ struct CardPromoServiceTests {
     }
 
     @Test func conversionPrompt_definesPromo_noSearchWording() {
-        let p = CardPromoService.conversionPrompt(searchName: "X", includeBase: true, month: Date(), findings: "F")
+        let p = CardPromoService.conversionPrompt(searchName: "X", month: Date(), findings: "F")
         #expect(p.contains("\"promo\": a time-limited per-transaction"))
         #expect(!p.contains("Search the web"))
         #expect(p.contains("subtract 543"))
@@ -413,10 +406,10 @@ struct CardPromoServiceTests {
     }
 
     @Test func prompts_askForEveryPromoWithDetails() {
-        let search = CardPromoService.searchPrompt(searchName: "CardX JCB", includeBase: false, month: month)
+        let search = CardPromoService.searchPrompt(searchName: "CardX JCB", month: month)
         #expect(search.contains("ทุกโปร"))
         #expect(search.contains("วิธีลงทะเบียน"))
-        let conv = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F")
+        let conv = CardPromoService.conversionPrompt(searchName: "X", month: month, findings: "F")
         #expect(conv.contains("\"title_th\""))
         #expect(conv.contains("\"registration_th\""))
         #expect(conv.contains("\"source\""))
@@ -464,7 +457,7 @@ struct CardPromoServiceTests {
     }
 
     @Test func prompts_forbidGuessedDates_andAskForDetails() {
-        let conv = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F")
+        let conv = CardPromoService.conversionPrompt(searchName: "X", month: month, findings: "F")
         #expect(conv.contains("\"valid_to_th\""))
         #expect(conv.contains("\"details_md\""))
         #expect(conv.contains("never assume a year"))
@@ -536,24 +529,24 @@ struct CardPromoServiceTests {
     }
 
     @Test func conversionPrompt_namesTheCardsOwnPages_onlyWhenRead() {
-        let with = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F",
+        let with = CardPromoService.conversionPrompt(searchName: "X", month: month, findings: "F",
                                                      pages: "[4] https://bank\nCARD", cardPages: [4])
         #expect(with.contains("The bank's own pages for this card, read on every fetch: [4]."))
         #expect(with.contains("the current promotions this card can use that they list"))
-        let none = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F", pages: "[1] x")
+        let none = CardPromoService.conversionPrompt(searchName: "X", month: month, findings: "F", pages: "[1] x")
         #expect(!none.contains("read on every fetch"))
     }
 
     @Test func conversionPrompt_includesPages_onlyWhenGiven() {
-        let with = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F", pages: "[1] https://a\nPAGE-TEXT")
+        let with = CardPromoService.conversionPrompt(searchName: "X", month: month, findings: "F", pages: "[1] https://a\nPAGE-TEXT")
         #expect(with.contains("PAGE-TEXT"))
         #expect(with.contains("may come only from the bank's own page"))
-        let without = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F")
+        let without = CardPromoService.conversionPrompt(searchName: "X", month: month, findings: "F")
         #expect(!without.contains("Pages:"))
     }
 
     @Test func prompts_explainShopsAndCaps() {
-        let conv = CardPromoService.conversionPrompt(searchName: "X", includeBase: false, month: month, findings: "F")
+        let conv = CardPromoService.conversionPrompt(searchName: "X", month: month, findings: "F")
         #expect(conv.contains("ทุกร้านในหมวด"))
         #expect(conv.contains("cap_per_shop"))
         #expect(conv.contains("cap_spend_thb"))
@@ -565,7 +558,7 @@ struct CardPromoServiceTests {
         #expect(conv.contains("\"days\":[string]|null"))
         #expect(conv.contains("whole_category"))
         #expect(conv.contains("One benefit is one rule"))
-        let search = CardPromoService.searchPrompt(searchName: "X", includeBase: false, month: month)
+        let search = CardPromoService.searchPrompt(searchName: "X", month: month)
         #expect(search.contains("แยกต่อร้าน"))
         #expect(search.contains("ต้องแลกคะแนนก่อนไหม"))
         #expect(search.contains("เฉพาะบางวัน"))

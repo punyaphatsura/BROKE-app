@@ -170,8 +170,9 @@ final class CardStore: ObservableObject {
             }
             let dups = duplicates(of: rule, among: rules, calendar: calendar)
             if rule.kind == .base, !dups.isEmpty {
+                // A stored base rate read again at the same rate stays; at another rate the new reading replaces it.
                 keptBaseIds.formUnion(dups.map(\.id))
-                continue
+                if dups.contains(where: { $0.reward == rule.reward }) { continue }
             }
             if let old = dups.first, let i = rules.firstIndex(where: { $0.id == old.id }) {
                 rule.id = old.id

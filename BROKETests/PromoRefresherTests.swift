@@ -10,7 +10,6 @@ import Foundation
 @MainActor
 private final class Stub {
     var calls: [UUID: Int] = [:]
-    var includeBaseSeen: [UUID: Bool] = [:]
     var everydaySeen: [UUID: Reward?] = [:]
     var cardPagesSeen: [UUID: [String]] = [:]
     var mode: Mode = .empty
@@ -20,10 +19,9 @@ private final class Stub {
 
     var total: Int { calls.values.reduce(0, +) }
 
-    func fetch(_ card: CreditCard, _ includeBase: Bool, _ month: Date, everyday: Reward? = nil,
+    func fetch(_ card: CreditCard, _ month: Date, everyday: Reward? = nil,
                cardPages: [String] = []) async throws -> PromoFetch {
         calls[card.id, default: 0] += 1
-        includeBaseSeen[card.id] = includeBase
         everydaySeen[card.id] = everyday
         cardPagesSeen[card.id] = cardPages
         if gateFirst {
@@ -55,7 +53,7 @@ private let now = Date(timeIntervalSince1970: 1_800_000_000)
 private func make(disabled: Bool = false) -> (PromoRefresher, CardStore, Stub) {
     let store = CardStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
     let stub = Stub()
-    let refresher = PromoRefresher(cardStore: store, autoFetchDisabled: disabled, fetch: { try await stub.fetch($0.card, $0.includeBase, $0.month, everyday: $0.everyday, cardPages: $0.cardPages) })
+    let refresher = PromoRefresher(cardStore: store, autoFetchDisabled: disabled, fetch: { try await stub.fetch($0.card, $0.month, everyday: $0.everyday, cardPages: $0.cardPages) })
     return (refresher, store, stub)
 }
 
@@ -202,14 +200,12 @@ struct PromoRefresherTests {
         #expect(stub.calls.values.allSatisfy { $0 == 1 })
     }
 
-    @Test func includeBase_onlyWhenCardHasNoBase_andTheEverydayRateIsPassed() async {
+    @Test func theStoredEverydayRateIsPassed() async {
         let (r, store, stub) = make()
         let a = store.cards[0].id
         store.rules = [CardRule(cardId: a, kind: .base, spendCategory: .dining, reward: .cashbackPercent(2)),
                        CardRule(cardId: a, kind: .base, spendCategory: .other, reward: .cashbackPercent(1))]
         await r.refreshAll(now: now)
-        #expect(stub.includeBaseSeen[a] == false)
-        #expect(stub.includeBaseSeen[store.cards[1].id] == true)
         #expect(stub.everydaySeen[a] == .some(.cashbackPercent(1)))
         #expect(stub.everydaySeen[store.cards[1].id] == .some(nil))
     }

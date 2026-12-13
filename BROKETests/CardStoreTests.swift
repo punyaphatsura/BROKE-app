@@ -130,6 +130,18 @@ struct CardStoreTests {
         #expect(store.rules.contains { $0.id == newBase.id && $0.status == .approved })
     }
 
+    @Test func applyFetch_aBaseRateReadAgain_replacesAMisreadOne() {
+        let (store, _, _) = makeStore()
+        let a = store.cards[0].id
+        var misread = rule(a, .base, .other)
+        misread.reward = .pointsPerTHB(3)
+        store.rules = [misread]
+        var read = rule(a, .base, .other)
+        read.reward = .pointsPerTHB(0.04)
+        store.applyFetch(fetch(a, [read]), month: "2026-12", now: now)
+        #expect(store.rules.map(\.reward) == [.pointsPerTHB(0.04)])
+    }
+
     @Test func applyFetch_storesCapGroupsOfAddedRules_andCardFields() {
         let (store, defaults, _) = makeStore()
         let a = store.cards[0].id

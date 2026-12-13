@@ -6,11 +6,10 @@
 import FirebaseAILogic
 import Foundation
 
-/// What one card's promo fetch needs: whether to ask for base rates, the stored everyday rate (for promos stated as a
-/// multiple of it, "x3"), and the card's own pages on the bank's site, read on every fetch whatever the search finds.
+/// What one card's promo fetch needs: the stored everyday rate (for promos stated as a multiple of it, "x3", when the
+/// fetch reads none), and the card's own pages on the bank's site, read on every fetch whatever the search finds.
 struct PromoFetchRequest {
     let card: CreditCard
-    let includeBase: Bool
     let everyday: Reward?
     let cardPages: [String]
     let month: Date
@@ -21,13 +20,13 @@ final class CardPromoService {
     private static let bangkok = TimeZone(identifier: "Asia/Bangkok")!
 
     func fetch(_ request: PromoFetchRequest) async throws -> PromoFetch {
-        let card = request.card, includeBase = request.includeBase, month = request.month
+        let card = request.card, month = request.month
         let ai = FirebaseAI.firebaseAI(backend: .googleAI())
         do {
             // Step 1: grounded natural-language search (no format instructions, they suppress search).
             let searcher = ai.generativeModel(modelName: "gemini-3.8-flash", tools: [.googleSearch()])
             let searchResponse = try await searcher.generateContent(
-                Self.searchPrompt(searchName: card.searchName, includeBase: includeBase, month: month))
+                Self.searchPrompt(searchName: card.searchName, month: month))
             Task { @MainActor in GeminiCreditStore.shared.recordCall(.promoFetch) }
             let metadata = searchResponse.candidates.first?.groundingMetadata
             try Self.requireGrounding(chunkCount: metadata?.groundingChunks.count ?? 0)
@@ -53,9 +52,10 @@ final class CardPromoService {
             // Step 2: convert findings to JSON, no tools.
             let converter = ai.generativeModel(
                 modelName: "gemini-3.8-flash",
-                generationConfig: GenerationConfig(responseMIMEType: "application/json"))
+                // No sampling: the same findings give the same rules, and Thai text is not garbled.
+                generationConfig: GenerationConfig(temperature: 0, responseMIMEType: "application/json"))
             let convResponse = try await converter.generateContent(
-                Self.conversionPrompt(searchName: card.searchName, includeBase: includeBase, month: month,
+                Self.conversionPrompt(searchName: card.searchName, month: month,
                                       findings: findings, pages: section.text,
                                       cardPages: ownNumbers.filter(section.numbers.contains)))
             guard let json = convResponse.text else {
@@ -64,7 +64,7 @@ final class CardPromoService {
             var fetch: PromoFetch
             do {
                 fetch = try Self.parse(json, cardId: card.id, month: month, sourceURIs: chunkURIs, readPages: section.numbers,
-                                       everyday: request.everyday, includeBase: includeBase)
+                                       everyday: request.everyday)
             } catch let error as NSError where error.domain == "CardPromoParse" {
                 // Why the answer could not be read: cut off at the output limit, or malformed.
                 var info = error.userInfo
@@ -239,13 +239,11 @@ final class CardPromoService {
         return f.string(from: month)
     }
 
-    static func searchPrompt(searchName: String, includeBase: Bool, month: Date) -> String {
+    static func searchPrompt(searchName: String, month: Date) -> String {
         var q = "ทุกโปรโมชันของบัตรเครดิต \(searchName) ที่ใช้ได้ในเดือน \(thaiMonth(month)) รวมโปรที่เริ่มก่อนเดือนนี้แต่ยังไม่หมดเขต"
             + " ทั้งโปรร้านค้า โปรหมวดร้าน ส่วนลด ของแถม และโปรใช้จ่ายครบตามเงื่อนไขแล้วรับเงินคืนหรือคะแนน"
             + " รวมสิทธิประโยชน์ประจำบัตรที่ไม่มีวันหมด เช่น หมวดที่เลือกเองและโบนัสเดือนเกิด แต่ไม่เอาโปรสำหรับคนสมัครบัตรใหม่"
-        if includeBase {
-            q += " และอัตราเงินคืน/คะแนนสะสมปกติของบัตร มูลค่าคะแนนต่อบาท และเงื่อนไขเพดานเงินคืนหรือคะแนนต่อรอบสเตตเมนต์"
-        }
+        q += " และอัตราเงินคืน/คะแนนสะสมปกติของบัตร มูลค่าคะแนนต่อบาท และเงื่อนไขเพดานเงินคืนหรือคะแนนต่อรอบสเตตเมนต์"
         q += " ไม่เอาโปรที่หมดเขตไปแล้ว แต่ละโปรบอกให้ครบ: ชื่อโปร สิ่งที่ได้ของแต่ละร้านตามที่ธนาคารเขียน (ส่วนลดทันที เงินคืน คะแนน หรือของแถม"
             + " เช่น ลด 10% เงินคืน 15% 3 คะแนนทุก 25 บาท หรือ 3 เท่าของปกติ) ต้องแลกคะแนนก่อนไหม ใช้ได้ทุกวันหรือเฉพาะบางวัน รายชื่อร้านที่ร่วมรายการ ยอดใช้จ่ายขั้นต่ำ"
             + " เพดานต่อเดือนและตลอดโปร (เป็นยอดใช้จ่ายหรือเป็นเงินคืน นับรวมทุกร้านหรือแยกต่อร้าน)"
@@ -254,7 +252,7 @@ final class CardPromoService {
     }
 
     /// `cardPages` are the numbers of the bank's own pages for the card among `pages` (its page, the promotions page).
-    static func conversionPrompt(searchName: String, includeBase: Bool, month: Date, findings: String, pages: String = "",
+    static func conversionPrompt(searchName: String, month: Date, findings: String, pages: String = "",
                                  cardPages: [Int] = []) -> String {
         var p = """
         Convert the following search findings into JSON.
@@ -262,7 +260,7 @@ final class CardPromoService {
         Return one rule for every promotion in the findings. Markers like [3] after a sentence number the web pages it came from.
         Skip any promotion whose period ended before \(gregorianMonth(month)). Copy dates only as the findings state them: never assume a year, and never move a promotion into this month.
 
-        \(prompt(searchName: searchName, includeBase: includeBase, month: month))
+        \(prompt(searchName: searchName, month: month))
 
         Findings:
         \(findings)
@@ -297,7 +295,7 @@ final class CardPromoService {
         return f.string(from: month)
     }
 
-    static func prompt(searchName: String, includeBase: Bool, month: Date) -> String {
+    static func prompt(searchName: String, month: Date) -> String {
         var p = """
         From the findings below, extract the credit card rules for the card "\(searchName)" valid during \(gregorianMonth(month)) in Thailand.
         Kinds:
@@ -306,9 +304,7 @@ final class CardPromoService {
         - "info": anything not expressible as a per-transaction rate, such as monthly spend thresholds, fixed-amount rewards, or tiers on the monthly total (give a clear note_th).
         valid_from/valid_to must use Gregorian (CE) years; subtract 543 from Buddhist-era (พ.ศ.) years.
         """
-        if includeBase {
-            p += "\nAlso return the card's standing base earn rates as kind \"base\", its point value in THB (point_value_thb), and statement_day if rewards are capped per statement cycle."
-        }
+        p += "\nAlso return the card's standing base earn rates as kind \"base\", its point value in THB (point_value_thb), and statement_day if rewards are capped per statement cycle."
         p += """
 
         Shops: merchants lists every participating shop the findings or pages name. merchants holds shop or brand names only, one per entry, never a description of which shops take part; a promotion at every shop of a kind ("ทุกปั๊มทั่วไทย", by MCC code) has merchants empty and whole_category true. When a promotion covers a whole category instead of named shops, leave merchants empty and say so plainly in details_md and note_th, for example "ทุกร้านในหมวดซูเปอร์มาร์เก็ต" with the stated exclusions; never write "ร้านที่ร่วมรายการ" without naming the shops.
@@ -446,10 +442,9 @@ final class CardPromoService {
 
     /// `sourceURIs` are the grounding pages in order; a rule's `source` marker number picks one.
     /// `readPages` are the marker numbers of the pages whose text the conversion was given.
-    /// `everyday` is the card's stored everyday rate, for a reward stated as a multiple of it; else the one in this fetch.
-    /// Without `includeBase` the base rates were not asked for, and any the model returns anyway are left out.
+    /// A reward stated as a multiple of the everyday rate scales the one read in this fetch, else `everyday`, the stored one.
     static func parse(_ text: String, cardId: UUID, month: Date, sourceURIs: [String] = [], readPages: Set<Int> = [],
-                      everyday: Reward? = nil, includeBase: Bool = true) throws -> PromoFetch {
+                      everyday: Reward? = nil) throws -> PromoFetch {
         let clean = stripBadUnicodeEscapes(text)
             .replacingOccurrences(of: "```json", with: "")
             .replacingOccurrences(of: "```", with: "")
@@ -483,7 +478,7 @@ final class CardPromoService {
             $0.kind == "base" && ($0.spend_category ?? "other") == "other" && ($0.merchants ?? []).isEmpty && $0.times_base == nil
         }.flatMap { reward($0, everyday: nil).reward }
 
-        for raw in payload.rules ?? [] where raw.new_cardholder_offer != true && (includeBase || raw.kind != "base") {
+        for raw in payload.rules ?? [] where raw.new_cardholder_offer != true {
             var rule = CardRule(
                 cardId: cardId,
                 kind: RuleKind(rawValue: raw.kind ?? "") ?? .info,
@@ -498,7 +493,7 @@ final class CardPromoService {
             rule.merchants = (raw.merchants ?? [])
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
-            let (reward, broken) = Self.reward(raw, everyday: everyday ?? fetchedEveryday)
+            let (reward, broken) = Self.reward(raw, everyday: fetchedEveryday ?? everyday)
             rule.reward = reward
             rule.redeemsPoints = raw.redeems_points
             let weekdays = Set((raw.days ?? []).compactMap { Self.weekdayNumbers[$0.lowercased()] })
