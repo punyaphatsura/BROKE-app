@@ -136,6 +136,32 @@ struct ShopQueryServiceTests {
         #expect(r.category == .fuel)
     }
 
+    @Test func parse_readsWhatTheShopIs_blankIsNil() throws {
+        #expect(try ShopQueryService.parse(#"{"merchant":"Kappo Yume","category":"dining","about":" Japanese omakase restaurant "}"#).about
+                == "Japanese omakase restaurant")
+        #expect(try ShopQueryService.parse(#"{"merchant":"X","category":"dining","about":" "}"#).about == nil)
+        #expect(try ShopQueryService.parse(#"{"merchant":"X","category":"dining","about":null}"#).about == nil)
+    }
+
+    @Test func ask_gemini_keepsWhatTheShopIs_throughThePromoNameAndACorrection() async throws {
+        let (svc, _, _) = makeService(reply: #"{"merchant":"Starbucks Reserve","category":"other","about":"coffee shop chain"}"#)
+        let m = try #require(try await svc.ask(text: "สตาร์บัค", rules: [promo(["Starbucks"])], now: now))
+        #expect(m.merchant == "Starbucks")
+        #expect(m.about == "coffee shop chain")
+        #expect(svc.correct(m, to: .grocery).about == "coffee shop chain")
+    }
+
+    @Test func memory_fromBeforeTheShopWasDescribed_stillLoads() throws {
+        let old = #"{"merchant":"MK","category":"dining","isGuess":true,"memoryKey":"mk"}"#
+        let m = try JSONDecoder().decode(ShopMatch.self, from: Data(old.utf8))
+        #expect(m.about == nil)
+    }
+
+    @Test func prompt_asksWhatTheShopIs_notWhereItIs() {
+        #expect(ShopQueryService.textPrompt("x").contains("\"about\""))
+        #expect(ShopQueryService.imagePrompt.contains("not where it is"))
+    }
+
     @Test func parse_emptyMerchant_throws() {
         #expect(throws: (any Error).self) { try ShopQueryService.parse(#"{"merchant":" ","category":"dining"}"#) }
     }

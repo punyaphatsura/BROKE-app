@@ -100,6 +100,10 @@ struct CardPickerTests {
         let qs = CardPicker.questions(shop: tops, cards: [one, pref, jcb], rules: rules, date: now)
         #expect(Set(qs.keys) == [CardPicker.merchantId(topsRules[2]), CardPicker.categoryId(.grocery)])
         #expect(CardPicker.state(tops) == .object(["shop": .object(["name": .string("Tops"), "kind": .string("ซูเปอร์มาร์เก็ต")])]))
+        var yume = ShopMatch(merchant: "Kappo Yume", category: .dining, isGuess: true, memoryKey: "kappo yume")
+        yume.about = "Japanese omakase restaurant"
+        #expect(CardPicker.state(yume) == .object(["shop": .object([
+            "name": .string("Kappo Yume"), "kind": .string("อาหาร"), "about": .string("Japanese omakase restaurant")])]))
     }
 
     // MARK: - Perks: a gift at a named shop, ranked after promo cashback and before promo points

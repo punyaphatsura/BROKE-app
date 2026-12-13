@@ -70,9 +70,11 @@ enum CardPicker {
 
     // MARK: - Questions
 
-    /// What `shop` is, as Jev reads it.
+    /// What `shop` is, as Jev reads it: its name, category and, when Gemini knew it, what kind of business it is.
     static func state(_ shop: ShopMatch) -> JSONValue {
-        .object(["shop": .object(["name": .string(shop.merchant), "kind": .string(shop.category.thaiName)])])
+        var fields: [String: JSONValue] = ["name": .string(shop.merchant), "kind": .string(shop.category.thaiName)]
+        if let about = shop.about { fields["about"] = .string(about) }
+        return .object(["shop": .object(fields)])
     }
 
     static func merchantId(_ rule: CardRule) -> String { "m-\(rule.id.uuidString)" }

@@ -12,6 +12,8 @@ struct ShopMatch: Equatable, Codable {
     let category: SpendCategory
     let isGuess: Bool          // true when it came from Gemini, directly or through the memory
     let memoryKey: String      // normalized query; for a photo, the normalized merchant
+    /// What kind of business the shop is, as Gemini knows it ("Japanese omakase restaurant"); nil without Gemini.
+    var about: String? = nil
 
     var label: String {
         isGuess ? "น่าจะเป็น \(merchant) (\(category.thaiName))" : "\(merchant) (\(category.thaiName))"
@@ -96,7 +98,8 @@ final class ShopQueryService {
     }
 
     func correct(_ match: ShopMatch, to category: SpendCategory) -> ShopMatch {
-        let fixed = ShopMatch(merchant: match.merchant, category: category, isGuess: false, memoryKey: match.memoryKey)
+        let fixed = ShopMatch(merchant: match.merchant, category: category, isGuess: false, memoryKey: match.memoryKey,
+                              about: match.about)
         remember(fixed)
         return fixed
     }
@@ -110,7 +113,7 @@ final class ShopQueryService {
             throw NSError(domain: "ShopQuery", code: 2, userInfo: [NSLocalizedDescriptionKey: SlipExtractionService.geminiErrorMessage(error)])
         }
         creditStore.recordCall(.slipParse, at: now)
-        let parsed: (merchant: String, category: SpendCategory)
+        let parsed: (merchant: String, category: SpendCategory, about: String?)
         do {
             parsed = try Self.parse(text)
         } catch {
@@ -123,7 +126,7 @@ final class ShopQueryService {
             category = local.category
         }
         let match = ShopMatch(merchant: merchant, category: category, isGuess: true,
-                              memoryKey: queryKey ?? CreditCard.normalize(merchant))
+                              memoryKey: queryKey ?? CreditCard.normalize(merchant), about: parsed.about)
         remember(match)
         return match
     }
@@ -151,9 +154,9 @@ final class ShopQueryService {
 
     // MARK: - Parsing and prompts
 
-    private struct Payload: Decodable { var merchant: String?; var category: String? }
+    private struct Payload: Decodable { var merchant: String?; var category: String?; var about: String? }
 
-    static func parse(_ text: String) throws -> (merchant: String, category: SpendCategory) {
+    static func parse(_ text: String) throws -> (merchant: String, category: SpendCategory, about: String?) {
         let clean = text
             .replacingOccurrences(of: "```json", with: "")
             .replacingOccurrences(of: "```", with: "")
@@ -164,14 +167,17 @@ final class ShopQueryService {
         }
         let merchant = (payload.merchant ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !merchant.isEmpty else { throw NSError(domain: "ShopQueryParse", code: 2) }
-        return (merchant, SpendCategory(rawValue: payload.category ?? "") ?? .other)
+        let about = payload.about?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (merchant, SpendCategory(rawValue: payload.category ?? "") ?? .other, about?.isEmpty == false ? about : nil)
     }
 
     private static let categoryList = SpendCategory.allCases.map(\.rawValue).joined(separator: "|")
 
     private static let answerFormat = """
-        Return ONLY JSON, with no markdown and no other text, in exactly this shape: {"merchant": "...", "category": "\(categoryList)"}
-        "merchant" is the shop's common name. "category" must be exactly one of the listed values. Write Thai characters directly, never \\u escapes.
+        Return ONLY JSON, with no markdown and no other text, in exactly this shape: {"merchant": "...", "category": "\(categoryList)", "about": "..."}
+        "merchant" is the shop's common name. "category" must be exactly one of the listed values.
+        "about" is one short English line on what kind of business the shop is and what it sells, such as "Japanese omakase restaurant" or "supermarket chain"; not where it is. null if you do not know the shop.
+        Write Thai characters directly, never \\u escapes.
         """
 
     static func textPrompt(_ query: String) -> String {
