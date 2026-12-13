@@ -46,7 +46,7 @@ final class CardPromoService {
                 throw NSError(domain: "CardPromo", code: 1, userInfo: [NSLocalizedDescriptionKey: "อ่านผลโปรไม่สำเร็จ · ลองอีกครั้ง"])
             }
             var fetch = try Self.parse(json, cardId: card.id, month: month, sourceURIs: chunkURIs, readPages: section.numbers,
-                                  everyday: everyday)
+                                  everyday: everyday, includeBase: includeBase)
             fetch.sources = zip(metadata?.groundingChunks ?? [], chunkURIs).compactMap { chunk, uri in
                 guard let web = chunk.web, !uri.isEmpty else { return nil }
                 return PromoSource(title: web.title ?? uri, uri: uri)
@@ -380,9 +380,10 @@ final class CardPromoService {
 
     /// `sourceURIs` are the grounding pages in order; a rule's `source` marker number picks one.
     /// `readPages` are the marker numbers of the pages whose text the conversion was given.
-    /// `everyday` is the card's stored everyday rate, for a reward stated as a multiple of it; one in this fetch wins.
+    /// `everyday` is the card's stored everyday rate, for a reward stated as a multiple of it; else the one in this fetch.
+    /// Without `includeBase` the base rates were not asked for, and any the model returns anyway are left out.
     static func parse(_ text: String, cardId: UUID, month: Date, sourceURIs: [String] = [], readPages: Set<Int> = [],
-                      everyday: Reward? = nil) throws -> PromoFetch {
+                      everyday: Reward? = nil, includeBase: Bool = true) throws -> PromoFetch {
         let clean = stripBadUnicodeEscapes(text)
             .replacingOccurrences(of: "```json", with: "")
             .replacingOccurrences(of: "```", with: "")
@@ -416,7 +417,7 @@ final class CardPromoService {
             $0.kind == "base" && ($0.spend_category ?? "other") == "other" && ($0.merchants ?? []).isEmpty && $0.times_base == nil
         }.flatMap { reward($0, everyday: nil).reward }
 
-        for raw in payload.rules ?? [] where raw.new_cardholder_offer != true {
+        for raw in payload.rules ?? [] where raw.new_cardholder_offer != true && (includeBase || raw.kind != "base") {
             var rule = CardRule(
                 cardId: cardId,
                 kind: RuleKind(rawValue: raw.kind ?? "") ?? .info,
@@ -431,7 +432,7 @@ final class CardPromoService {
             rule.merchants = (raw.merchants ?? [])
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
-            let (reward, broken) = Self.reward(raw, everyday: fetchedEveryday ?? everyday)
+            let (reward, broken) = Self.reward(raw, everyday: everyday ?? fetchedEveryday)
             rule.reward = reward
             rule.redeemsPoints = raw.redeems_points
             let weekdays = Set((raw.days ?? []).compactMap { Self.weekdayNumbers[$0.lowercased()] })
@@ -458,7 +459,11 @@ final class CardPromoService {
             // everyday rate) is shown, not ranked. One with a broken rate stays a promo and is dropped as before.
             if rule.kind == .promo && reward == nil && !broken { rule.kind = .info }
             // A promo at participating shops the sources do not list cannot be matched to a shop: shown, not ranked.
-            if rule.kind == .promo && rule.merchants.isEmpty && raw.whole_category == false { rule.kind = .info }
+            // A promo with no category of its own (category "other": a category the cardholder picks, a birthday
+            // bonus, all spending) is matched by its wording, not by shops.
+            if rule.kind == .promo && rule.merchants.isEmpty && rule.spendCategory != .other && raw.whole_category == false {
+                rule.kind = .info
+            }
             rule.requiresRegistration = raw.requires_registration ?? false
             rule.note = raw.note_th ?? ""
             rule.title = Self.nonBlank(raw.title_th)

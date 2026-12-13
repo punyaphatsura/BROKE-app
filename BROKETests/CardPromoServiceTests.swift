@@ -142,7 +142,7 @@ struct CardPromoServiceTests {
         #expect(try promo(#""discount_percent":150"#).kind == .info)
     }
 
-    @Test func parse_aMultipleScalesTheEverydayRate_fromThisFetchFirst() throws {
+    @Test func parse_aMultipleScalesTheStoredEverydayRate_elseTheOneInThisFetch() throws {
         func rate(_ r: CardRule?) -> Double? {
             if case .pointsPerTHB(let v)? = r?.reward { return v } else { return nil }
         }
@@ -153,8 +153,10 @@ struct CardPromoServiceTests {
         {"rules":[{"kind":"base","spend_category":"other","points":1,"per_thb":5},
         {"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"dining","times_base":3}]}
         """
-        let fetched = try CardPromoService.parse(json, cardId: cardId, month: month, everyday: .pointsPerTHB(1.0 / 25)).rules
+        let fetched = try CardPromoService.parse(json, cardId: cardId, month: month).rules
         #expect(abs((rate(fetched.last) ?? 0) - 0.6) < 1e-9)
+        let storedWins = try CardPromoService.parse(json, cardId: cardId, month: month, everyday: .pointsPerTHB(1.0 / 25)).rules
+        #expect(abs((rate(storedWins.last) ?? 0) - 0.12) < 1e-9)
         let unknown = try promo(#""times_base":3"#)
         #expect(unknown.reward == nil)
         #expect(unknown.kind == .info)
@@ -181,6 +183,22 @@ struct CardPromoServiceTests {
         #expect(try promo(#""discount_percent":12,"whole_category":false"#).kind == .info)
         #expect(try promo(#""discount_percent":12,"whole_category":true"#).kind == .promo)
         #expect(try promo(#""discount_percent":12,"whole_category":false,"merchants":["Agoda"]"#).kind == .promo)
+        // A promo with no category of its own (a category the cardholder picks, a birthday bonus) is never one.
+        let chosen = """
+        {"rules":[{"kind":"promo","spend_category":"other","points":3,"per_thb":25,"whole_category":false,"source":1}]}
+        """
+        #expect(try CardPromoService.parse(chosen, cardId: cardId, month: month, sourceURIs: ["https://a"], readPages: [1]).rules[0].kind == .promo)
+    }
+
+    @Test func parse_baseRates_leftOutWhenNotAskedFor() throws {
+        let json = """
+        {"rules":[{"kind":"base","spend_category":"other","cashback_percent":3.33,"cap_reward_thb":100},
+        {"kind":"promo","valid_to":"2026-12-31","valid_to_th":"31 ธ.ค. 2569","spend_category":"dining","cashback_percent":5}]}
+        """
+        let f = try CardPromoService.parse(json, cardId: cardId, month: month, includeBase: false)
+        #expect(f.rules.map(\.kind) == [.promo])
+        #expect(f.capGroups.isEmpty)
+        #expect(try CardPromoService.parse(json, cardId: cardId, month: month).rules.map(\.kind) == [.base, .promo])
     }
 
     @Test func parse_anOfferForNewCardholders_isLeftOut() throws {
