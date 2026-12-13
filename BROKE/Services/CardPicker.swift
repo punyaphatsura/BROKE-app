@@ -6,7 +6,7 @@
 import Foundation
 
 /// Which card to pay with at one shop. Jev judges which rules cover the shop; this code ranks the cards:
-/// by the kind of reward (`Group`), then rate, then the lower cap first (use up the limited ones), then how specific.
+/// by the kind of reward (`Group`), then baht value, then the lower cap first (use up the limited ones), then how specific.
 enum CardPicker {
     /// Noul at or above `yes` applies; between `no` and `yes` is "อาจใช้ได้"; below `no` does not apply.
     static let yes = 0.7
@@ -18,17 +18,16 @@ enum CardPicker {
         static func < (a: Tier, b: Tier) -> Bool { a.rawValue < b.rawValue }
     }
 
-    /// The kind of reward, in the owner's order: a discount, then promo cashback, a gift, promo points,
-    /// then the everyday cashback and points rates.
+    /// The kind of reward, in the owner's order: a discount, then a promo, a gift, then the everyday rate.
+    /// Cashback and points share a group: they rank by baht value, points at the card's point value.
     enum Group: Int, Comparable {
-        case discount, promoCashback, gift, promoPoints, everydayCashback, everydayPoints
+        case discount, promo, gift, everyday
         static func < (a: Group, b: Group) -> Bool { a.rawValue < b.rawValue }
 
         init(_ rule: CardRule) {
             switch rule.reward {
             case .discountPercent?: self = .discount
-            case .cashbackPercent?: self = rule.kind == .base ? .everydayCashback : .promoCashback
-            case .pointsPerTHB?: self = rule.kind == .base ? .everydayPoints : .promoPoints
+            case .cashbackPercent?, .pointsPerTHB?: self = rule.kind == .base ? .everyday : .promo
             case nil: self = .gift
             }
         }
