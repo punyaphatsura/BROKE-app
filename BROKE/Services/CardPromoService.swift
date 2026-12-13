@@ -61,8 +61,18 @@ final class CardPromoService {
             guard let json = convResponse.text else {
                 throw NSError(domain: "CardPromo", code: 1, userInfo: [NSLocalizedDescriptionKey: "อ่านผลโปรไม่สำเร็จ · ลองอีกครั้ง"])
             }
-            var fetch = try Self.parse(json, cardId: card.id, month: month, sourceURIs: chunkURIs, readPages: section.numbers,
-                                  everyday: request.everyday, includeBase: includeBase)
+            var fetch: PromoFetch
+            do {
+                fetch = try Self.parse(json, cardId: card.id, month: month, sourceURIs: chunkURIs, readPages: section.numbers,
+                                       everyday: request.everyday, includeBase: includeBase)
+            } catch let error as NSError where error.domain == "CardPromoParse" {
+                // Why the answer could not be read: cut off at the output limit, or malformed.
+                var info = error.userInfo
+                info["finishReason"] = convResponse.candidates.first?.finishReason?.rawValue
+                info["outputTokens"] = convResponse.usageMetadata.map { "\($0.candidatesTokenCount) + \($0.thoughtsTokenCount) thinking" }
+                info["raw"] = json
+                throw NSError(domain: error.domain, code: error.code, userInfo: info)
+            }
             fetch.sources = zip(metadata?.groundingChunks ?? [], chunkURIs).compactMap { chunk, uri in
                 guard let web = chunk.web, !uri.isEmpty else { return nil }
                 return PromoSource(title: web.title ?? uri, uri: uri)
@@ -315,7 +325,7 @@ final class CardPromoService {
         days lists the days of the week the reward is limited to, as three-letter English names ("ทุกวันศุกร์" is ["fri"], "เสาร์-อาทิตย์" is ["sat","sun"]); null when it applies every day. Rates that differ by day are separate rules.
         whole_category, for a rule with no named shops, is true when it applies at every shop in its category, to all spending, or in a category the cardholder picks; false when it applies only at participating shops or platforms the sources do not list.
         Caps: copy each cap as stated. cap_reward_thb is the most reward in baht in one cap period; cap_spend_thb is the most spend counted, in baht. Leave a cap stated in points null. Rules that share one cap share one cap_group name. When each shop has the cap on its own (per shop, per merchant), set cap_per_shop to true and give one shop's cap. State the cap and its period in details_md.
-        card_page is the marker number of the card's own page on the bank's site (its product or benefits page), from the pages given in full; null when none of them is.
+        card_page is the marker number of the card's own page on the issuing bank's site (its product or benefits page), from the pages given in full; null when none of them is. A review or comparison site is never the card's own page.
         One benefit is one rule: when several pages state the same benefit (the card's benefits page and a campaign page), return it once, with the campaign's dates when they are stated. A bonus with its own condition, such as a birthday-month rate, is a rule of its own.
 
         For each rule: valid_to_th is the end date exactly as written in the findings, including its year, null if not stated; title_th is the promotion's own name as the bank titles it; registration_th is how to register exactly as stated (SMS keyword and number, app, website), null if none; note_th is one short summary line, then each key condition or exclusion on its own line starting with "• "; source is the marker number of the page the rule came from, null if unmarked; details_md is a thorough Thai summary of everything the findings say about this promotion, as Markdown: bold section lines such as **ได้อะไร**, **ร้านที่ร่วม**, **เงื่อนไข**, **ลงทะเบียน**, **ได้รับเมื่อไร**, **ข้อยกเว้น**, each followed by lines starting with "• ", with amounts and dates in **bold**, only sections the findings support, and the [n] markers kept after the facts they support.
@@ -379,6 +389,18 @@ final class CardPromoService {
         cal.timeZone = bangkok
         guard cal.component(.year, from: d) > 2400 else { return d }
         return cal.date(byAdding: .year, value: -543, to: d)
+    }
+
+    /// Sites of Thai card issuers: a card's own page is on one of them, never on a review or comparison site.
+    private static let issuerSites = [
+        "kasikornbank.com", "scb.co.th", "krungthai.com", "ktc.co.th", "bangkokbank.com", "ttbbank.com", "gsb.or.th",
+        "krungsri.com", "krungsricard.com", "cimbthai.com", "uob.co.th", "tisco.co.th", "lhbank.co.th", "kkpfg.com",
+        "thanachartbank.co.th", "cardx.co.th", "aeon.co.th", "citibank.co.th", "icbcthai.com", "baac.or.th",
+    ]
+
+    static func isIssuerPage(_ uri: String) -> Bool {
+        guard let host = URL(string: uri)?.host?.lowercased() else { return false }
+        return issuerSites.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
     private static let weekdayNumbers = ["sun": 1, "mon": 2, "tue": 3, "wed": 4, "thu": 5, "fri": 6, "sat": 7]
@@ -466,7 +488,7 @@ final class CardPromoService {
             rule.reward = reward
             rule.redeemsPoints = raw.redeems_points
             let weekdays = Set((raw.days ?? []).compactMap { Self.weekdayNumbers[$0.lowercased()] })
-            rule.weekdays = weekdays.isEmpty ? nil : weekdays.sorted()
+            rule.weekdays = weekdays.isEmpty || weekdays.count == 7 ? nil : weekdays.sorted()
             rule.pointsProgram = raw.points_program
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .flatMap { $0.isEmpty ? nil : $0 }
@@ -548,7 +570,9 @@ final class CardPromoService {
             pointValueTHB: payload.point_value_thb.flatMap { $0 > 0 ? $0 : nil },
             sources: [],
             searchSuggestionsHTML: nil,
-            cardPage: payload.card_page.flatMap { readPages.contains($0) && sourceURIs.indices.contains($0 - 1) ? sourceURIs[$0 - 1] : nil },
+            cardPage: payload.card_page.flatMap { n in
+                readPages.contains(n) && sourceURIs.indices.contains(n - 1) && isIssuerPage(sourceURIs[n - 1]) ? sourceURIs[n - 1] : nil
+            },
             unknownCategoryRuleIds: unknown,
             unknownKindRuleIds: unknownKinds
         )

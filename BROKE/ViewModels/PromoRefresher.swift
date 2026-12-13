@@ -55,12 +55,12 @@ import Combine
         await run([card], now: now, automatic: false)
     }
 
-    /// The card's own pages on the bank's site: the one a fetch named, then where its base rates and standing
-    /// benefits (promos with no end date) came from, since a standing benefit is kept only from one. At most two.
+    /// The card's own pages on the bank's site: the one a fetch named, then the issuer pages its base rates and
+    /// standing benefits (promos with no end date) came from, since a standing benefit is kept only from one. At most two.
     static func cardPages(_ card: CreditCard, rules: [CardRule]) -> [String] {
         var pages = card.pageURL.map { [$0] } ?? []
         for rule in rules where rule.cardId == card.id && (rule.kind == .base || rule.validTo == nil) {
-            if let url = rule.sourceURL, url.hasPrefix("http"), !pages.contains(url) { pages.append(url) }
+            if let url = rule.sourceURL, CardPromoService.isIssuerPage(url), !pages.contains(url) { pages.append(url) }
         }
         return Array(pages.prefix(2))
     }

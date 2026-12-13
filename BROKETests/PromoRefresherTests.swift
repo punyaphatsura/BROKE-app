@@ -222,23 +222,24 @@ struct PromoRefresherTests {
             rule.sourceURL = url
             return rule
         }
-        store.rules = [sourced(.base, "https://bank/card"), sourced(.base, "https://bank/card"),
-                       sourced(.promo, "https://news/campaign", validTo: Date(timeIntervalSince1970: 4_000_000_000)),
-                       sourced(.promo, "https://bank/benefits"), sourced(.promo, "https://bank/third")]
+        store.rules = [sourced(.base, "https://www.uob.co.th/card"), sourced(.base, "https://www.uob.co.th/card"),
+                       sourced(.promo, "https://www.uob.co.th/campaign", validTo: Date(timeIntervalSince1970: 4_000_000_000)),
+                       sourced(.promo, "https://www.savcurv.com/card"),
+                       sourced(.promo, "https://www.uob.co.th/benefits"), sourced(.promo, "https://www.uob.co.th/third")]
         await r.refreshAll(now: now)
-        #expect(stub.cardPagesSeen[a] == ["https://bank/card", "https://bank/benefits"])
+        #expect(stub.cardPagesSeen[a] == ["https://www.uob.co.th/card", "https://www.uob.co.th/benefits"])
         #expect(stub.cardPagesSeen[store.cards[1].id] == [])
     }
 
     @Test func cardPages_startWithTheCardsOwnPage() {
         var card = CreditCard(name: "A", searchName: "A")
-        card.pageURL = "https://bank/card"
+        card.pageURL = "https://www.cardx.co.th/card"
         var rule = CardRule(cardId: card.id, kind: .base, spendCategory: .other, reward: .cashbackPercent(1))
-        rule.sourceURL = "https://bank/benefits"
+        rule.sourceURL = "https://www.cardx.co.th/benefits"
         var copy = rule
-        copy.sourceURL = "https://bank/card"
-        let third = { var r = rule; r.sourceURL = "https://bank/third"; return r }()
-        #expect(PromoRefresher.cardPages(card, rules: [copy, rule, third]) == ["https://bank/card", "https://bank/benefits"])
+        copy.sourceURL = "https://www.cardx.co.th/card"
+        let third = { var r = rule; r.sourceURL = "https://www.cardx.co.th/third"; return r }()
+        #expect(PromoRefresher.cardPages(card, rules: [copy, rule, third]) == ["https://www.cardx.co.th/card", "https://www.cardx.co.th/benefits"])
     }
 
     @Test func refreshCost_isActiveCardsTimesCost() {

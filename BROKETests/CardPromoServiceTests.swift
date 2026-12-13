@@ -495,14 +495,28 @@ struct CardPromoServiceTests {
     }
 
     @Test func parse_theCardsOwnPage_isTakenOnlyFromAPageReadThisFetch() throws {
-        let uris = ["https://news/a", "https://bank/card"]
+        let uris = ["https://www.savcurv.com/credit-card/cardx-up2me/", "https://www.cardx.co.th/credit-card/up2me"]
         func page(_ json: String, read: Set<Int>) throws -> String? {
             try CardPromoService.parse(json, cardId: cardId, month: month, sourceURIs: uris, readPages: read).cardPage
         }
-        #expect(try page(#"{"card_page":2,"rules":[]}"#, read: [2]) == "https://bank/card")
+        #expect(try page(#"{"card_page":2,"rules":[]}"#, read: [2]) == "https://www.cardx.co.th/credit-card/up2me")
+        #expect(try page(#"{"card_page":1,"rules":[]}"#, read: [1]) == nil)
         #expect(try page(#"{"card_page":2,"rules":[]}"#, read: [1]) == nil)
         #expect(try page(#"{"card_page":3,"rules":[]}"#, read: [3]) == nil)
         #expect(try page(#"{"rules":[]}"#, read: [2]) == nil)
+    }
+
+    @Test func issuerPage_isOnACardIssuersOwnSite() {
+        #expect(CardPromoService.isIssuerPage("https://www.uob.co.th/personal/cards/one.page"))
+        #expect(CardPromoService.isIssuerPage("https://cardx.co.th/credit-card/up2me"))
+        #expect(CardPromoService.isIssuerPage("https://www.ktc.co.th/promotion"))
+        #expect(!CardPromoService.isIssuerPage("https://www.savcurv.com/credit-card/cardx-up2me/"))
+        #expect(!CardPromoService.isIssuerPage("https://notuob.co.th/card"))
+        #expect(!CardPromoService.isIssuerPage("not a url"))
+    }
+
+    @Test func parse_everyDayOfTheWeek_isNoDayLimit() throws {
+        #expect(try promo(#""cashback_percent":5,"days":["mon","tue","wed","thu","fri","sat","sun"]"#).weekdays == nil)
     }
 
     @Test func conversionPrompt_namesTheCardsOwnPages_onlyWhenRead() {
