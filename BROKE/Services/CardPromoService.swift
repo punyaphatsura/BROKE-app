@@ -25,7 +25,7 @@ final class CardPromoService {
         let ai = FirebaseAI.firebaseAI(backend: .googleAI())
         do {
             // Step 1: grounded natural-language search (no format instructions, they suppress search).
-            let searcher = ai.generativeModel(modelName: "gemini-2.5-flash", tools: [.googleSearch()])
+            let searcher = ai.generativeModel(modelName: "gemini-3.8-flash", tools: [.googleSearch()])
             let searchResponse = try await searcher.generateContent(
                 Self.searchPrompt(searchName: card.searchName, includeBase: includeBase, month: month))
             Task { @MainActor in GeminiCreditStore.shared.recordCall(.promoFetch) }
@@ -52,7 +52,7 @@ final class CardPromoService {
 
             // Step 2: convert findings to JSON, no tools.
             let converter = ai.generativeModel(
-                modelName: "gemini-2.5-flash",
+                modelName: "gemini-3.8-flash",
                 generationConfig: GenerationConfig(responseMIMEType: "application/json"))
             let convResponse = try await converter.generateContent(
                 Self.conversionPrompt(searchName: card.searchName, includeBase: includeBase, month: month,
