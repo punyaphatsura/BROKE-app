@@ -58,12 +58,14 @@ final class FeedbackCenter: ObservableObject {
         if r.toast != nil { scheduleToastHide() }
     }
 
-    /// `.bigSpend` when `t` is an own expense, the month has at least 5 own expenses, and `t` is the strict maximum.
+    /// `.bigSpend` when `t` has an own share, the month has at least 5 expenses with an own share,
+    /// and `t`'s own share is the strict maximum. Claimed / lent sub-items don't count.
     static func savedEvent(for t: Transaction, monthExpenses: [Transaction]) -> MascotEvent {
-        let own = monthExpenses.filter(\.isOwnExpense)
+        let mine = t.ownExpenseAmount
+        let own = monthExpenses.filter { $0.ownExpenseAmount > 0 }
         let others = own.filter { $0.id != t.id }
-        if t.isOwnExpense, own.count >= 5, others.allSatisfy({ $0.amount < t.amount }) {
-            return .bigSpend(t.amount)
+        if mine > 0, own.count >= 5, others.allSatisfy({ $0.ownExpenseAmount < mine }) {
+            return .bigSpend(mine)
         }
         return .saved(amount: t.amount, note: t.description)
     }
