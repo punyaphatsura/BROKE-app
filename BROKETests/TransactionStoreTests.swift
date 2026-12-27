@@ -28,31 +28,33 @@ struct ReceiverCategoryTests {
                     receiver: receiver, type: .expense, source: .scan, categoryId: category)
     }
 
-    @Test func usesTheCategoryHoldingAtLeastHalfOfTheReceiversHistory() {
-        let history = [
-            expense("Somchai Shop", .food, daysAgo: 10),
-            expense("  somchai shop ", .food, daysAgo: 5),
-            expense("Somchai Shop", .shopping, daysAgo: 2),
-            expense("Other Person", .travel, daysAgo: 1),
-        ]
+    private func many(_ n: Int, _ receiver: String, _ category: ExpenseCategory) -> [Transaction] {
+        (0..<n).map { expense(receiver, category, daysAgo: $0 + 1) }
+    }
+
+    @Test func aClearFavouriteWinsEvenUnderHalf() {
+        let shop = "Somchai Shop"
+        let rest = ExpenseCategory.allCases.filter { ![.food, .transport, .shopping, .bills, .others].contains($0) }
+        let history = many(40, shop, .food) + many(5, "  somchai shop ", .transport) + many(3, shop, .shopping)
+            + many(2, shop, .bills) + rest.flatMap { many(5, shop, $0) } + many(9, "Other Person", .travel)
+        // Food is under half of this receiver's history, yet 8x the runner-up.
+        #expect(40 * 2 < 50 + rest.count * 5)
         #expect(TransactionStore.category(forReceiver: "SOMCHAI SHOP", in: history) == .food)
     }
 
-    @Test func fallsBackToOthersWhenNoCategoryReachesHalf() {
-        let history = [
-            expense("Cafe", .food, daysAgo: 3),
-            expense("Cafe", .shopping, daysAgo: 2),
-            expense("Cafe", .health, daysAgo: 1),
-        ]
+    @Test func aCloseSplitFallsBackToOthers() {
+        let history = many(6, "Cafe", .food) + many(4, "Cafe", .shopping)
         #expect(TransactionStore.category(forReceiver: "Cafe", in: history) == .others)
     }
 
-    @Test func anExactHalfTieGoesToTheNewer() {
-        let history = [
-            expense("Cafe", .food, daysAgo: 3),
-            expense("Cafe", .shopping, daysAgo: 1),
-        ]
-        #expect(TransactionStore.category(forReceiver: "Cafe", in: history) == .shopping)
+    @Test func aTieFallsBackToOthers() {
+        let history = many(1, "Cafe", .food) + many(1, "Cafe", .shopping)
+        #expect(TransactionStore.category(forReceiver: "Cafe", in: history) == .others)
+    }
+
+    @Test func exactlyTwiceTheRunnerUpWins() {
+        let history = many(4, "Cafe", .food) + many(2, "Cafe", .shopping)
+        #expect(TransactionStore.category(forReceiver: "Cafe", in: history) == .food)
     }
 
     @Test func ignoresOthersUnknownAndPlaceholderReceivers() {

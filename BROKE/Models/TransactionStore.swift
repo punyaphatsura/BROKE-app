@@ -58,24 +58,24 @@ class TransactionStore: ObservableObject {
         Self.category(forReceiver: receiver, in: allTransactions)
     }
 
-    /// Among past expenses to the same receiver (case/space-insensitive), the category holding at least
-    /// half of them; an exact 50/50 tie goes to the newer one. `.others` when history exists but no
-    /// category reaches half, nil when there is no history. Past `.others` entries are not counted:
-    /// they are the unedited fallback, not a choice.
+    /// Among past expenses to the same receiver (case/space-insensitive), the most common category when it
+    /// has at least twice as many as the runner-up. `.others` when history exists but no category is that
+    /// clear, nil when there is no history. Past `.others` entries are not counted: they are the unedited
+    /// fallback, not a choice.
     static func category(forReceiver receiver: String, in transactions: [Transaction]) -> ExpenseCategory? {
         func key(_ name: String?) -> String? {
             let k = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             return k.isEmpty || k == "-" ? nil : k
         }
         guard let target = key(receiver) else { return nil }
-        let history = transactions
-            .filter { $0.type == .expense && $0.categoryId != nil && $0.categoryId != .others && key($0.receiver) == target }
-            .sorted { $0.date > $1.date }
-        guard !history.isEmpty else { return nil }
         var counts: [ExpenseCategory: Int] = [:]
-        for tx in history { counts[tx.categoryId!, default: 0] += 1 }
-        // Newest first, so on a tie the first match is the newer category.
-        return history.lazy.compactMap(\.categoryId).first { counts[$0]! * 2 >= history.count } ?? .others
+        for tx in transactions where tx.type == .expense && key(tx.receiver) == target {
+            if let category = tx.categoryId, category != .others { counts[category, default: 0] += 1 }
+        }
+        let ranked = counts.sorted { $0.value > $1.value }
+        guard let top = ranked.first else { return nil }
+        let runnerUp = ranked.dropFirst().first?.value ?? 0
+        return top.value >= runnerUp * 2 ? top.key : .others
     }
 
     func addTransaction(_ transaction: Transaction) {
