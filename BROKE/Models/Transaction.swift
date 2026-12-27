@@ -124,6 +124,7 @@ enum ExpenseCategory: String, CaseIterable, Codable, Identifiable {
 
 enum IncomeCategory: String, CaseIterable, Codable, Identifiable {
     case salary = "1"
+    case freelance = "4"
     case investment = "2"
     case gift = "3"
     case other = "-1"
@@ -133,6 +134,7 @@ enum IncomeCategory: String, CaseIterable, Codable, Identifiable {
     var displayName: String {
         switch self {
         case .salary: return "Salary"
+        case .freelance: return "Freelance"
         case .investment: return "Investment"
         case .gift: return "Gift"
         case .other: return "Other"
@@ -142,6 +144,7 @@ enum IncomeCategory: String, CaseIterable, Codable, Identifiable {
     var icon: String {
         switch self {
         case .salary: return "dollarsign.circle.fill"
+        case .freelance: return "laptopcomputer"
         case .investment: return "chart.bar.fill"
         case .gift: return "gift.fill"
         case .other: return "questionmark.circle.fill"
@@ -151,6 +154,7 @@ enum IncomeCategory: String, CaseIterable, Codable, Identifiable {
     var hex: String {
         switch self {
         case .salary: return "10B26C"
+        case .freelance: return "14B8A6"
         case .investment: return "0EA5E9"
         case .gift: return "5468FF"
         case .other: return "6B7A99"
