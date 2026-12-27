@@ -168,9 +168,7 @@ struct HomeView: View {
             .onReceive(photoService.$isLoadingComplete) { isComplete in
                 if isComplete { triggerBatchScan() }
             }
-            .onReceive(scannerViewModel.$processedSlipData) { slipData in
-                if let slipData { saveTransactionFromSlip(slipData) }
-            }
+            .onReceive(scannerViewModel.slipScanned) { saveTransactionFromSlip($0) }
             .onReceive(scannerViewModel.$errorMessage) { error in
                 if let error, let notice = QuotaNotice.from(errorMessage: error) {
                     quotaNotice = notice
