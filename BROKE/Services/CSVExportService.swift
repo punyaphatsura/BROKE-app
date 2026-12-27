@@ -11,7 +11,7 @@ import SwiftUI
 class CSVExportService {
 
     func generateCSV(transactions: [Transaction], cardName: (UUID) -> String? = { _ in nil }) -> String {
-        var csvString = "Date,Time,Type,Category,Amount,Note,Sender,Receiver,Bank,RefID,Annual,SubTransactions,OneOff,Reimbursement,Reimbursed,Payment,SpendCategory\n"
+        var csvString = "Date,Time,Type,Category,Amount,Note,Sender,Receiver,Bank,RefID,Annual,SubTransactions,OneOff,Reimbursement,Reimbursed,Payment,SpendCategory,Repayment\n"
 
         // Fixed calendar/locale so the file re-imports correctly regardless of device settings
         let dateFormatter = DateFormatter()
@@ -63,7 +63,7 @@ class CSVExportService {
             let payment = cleanString(transaction.paidInCash ? "Cash" : cardLabel ?? "Transfer")
             let spend = cardLabel == nil ? "-" : transaction.spendCategory?.rawValue ?? "-"
 
-            let line = "\(date),\(time),\(typeStr),\(categoryStr),\(amount),\(note),\(sender),\(receiver),\(bank),\(refId),\(annual),\(subs),\(oneOff),\(reimbursement),\(reimbursed),\(payment),\(spend)\n"
+            let line = "\(date),\(time),\(typeStr),\(categoryStr),\(amount),\(note),\(sender),\(receiver),\(bank),\(refId),\(annual),\(subs),\(oneOff),\(reimbursement),\(reimbursed),\(payment),\(spend),\(cleanString(repaymentStatus(transaction)))\n"
             csvString.append(line)
         }
 
@@ -99,6 +99,23 @@ class CSVExportService {
             }
             return date.isEmpty ? base : "\(base)|\(date)"
         }.joined(separator: ";")
+    }
+
+    /// Readable got-money-back status for people reading the file, covering split items too, e.g.
+    /// `ให้ยืม: คืนแล้ว` or `Ton 350.00 ให้ยืม: รอคืน; taxi 250.00 เบิกได้: เบิกแล้ว`; "-" when nothing is flagged.
+    /// Import ignores it: Reimbursement/Reimbursed and the SubTransactions cell carry the data.
+    private func repaymentStatus(_ t: Transaction) -> String {
+        func status(_ kind: Transaction.ReimbursementKind, _ done: Bool) -> String {
+            let state = kind == .claim ? (done ? "เบิกแล้ว" : "รอเบิก") : (done ? "คืนแล้ว" : "รอคืน")
+            return "\(kind.label): \(state)"
+        }
+        if let kind = t.reimbursement { return status(kind, t.isReimbursed) }
+        let items = (t.subTransactions ?? []).compactMap { sub -> String? in
+            guard let kind = sub.reimbursement else { return nil }
+            let name = sub.note.isEmpty ? sub.categoryId.displayName : sub.note
+            return "\(name) \(String(format: "%.2f", sub.amount)) \(status(kind, sub.isReimbursed))"
+        }
+        return items.isEmpty ? "-" : items.joined(separator: "; ")
     }
 
     private func cleanString(_ input: String) -> String {

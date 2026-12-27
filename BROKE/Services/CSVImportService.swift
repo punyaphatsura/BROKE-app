@@ -129,7 +129,8 @@ class CSVImportService {
     }()
 
     /// Parses a CSV produced by `CSVExportService`. Columns are matched by header name so both the
-    /// legacy 10-column file and the current 17-column file (Annual, SubTransactions, OneOff, Reimbursement, Reimbursed, Payment, SpendCategory) are accepted.
+    /// legacy 10-column file and the current 18-column file (Annual, SubTransactions, OneOff, Reimbursement, Reimbursed, Payment, SpendCategory, Repayment) are accepted.
+    /// Repayment is a readable summary only and is not read back.
     func parseBrokeCSV(content: String, cardLookup: (String) -> UUID? = { _ in nil }) -> [Transaction] {
         let lines = content.components(separatedBy: .newlines)
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
