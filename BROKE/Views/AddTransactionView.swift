@@ -23,6 +23,8 @@ struct AddTransactionView: View {
     @State private var date: Date = .init()
     @State private var type: TransactionType = .expense
     @State private var selectedCategory: ExpenseCategory = .others
+    /// Set once the user taps a category, so typing a receiver no longer overrides it.
+    @State private var pickedCategory: Bool = false
     @State private var selectedIncomeCategory: IncomeCategory = .other
     @State private var selectedBank: Bank = .unknown
     @State private var sender: String = ""
@@ -140,6 +142,12 @@ struct AddTransactionView: View {
                         // Annual (recurs yearly) and one-off (never recurs) contradict each other
                         .onChange(of: isAnnual) { _, on in if on { withMotion { isOneOff = false } } }
                         .onChange(of: isOneOff) { _, on in if on { withMotion { isAnnual = false } } }
+                        // New expense: follow the category last used for this receiver until one is tapped.
+                        .onChange(of: receiver) { _, name in
+                            guard transactionToEdit == nil, !pickedCategory else { return }
+                            let category = transactionStore.category(forReceiver: name) ?? .others
+                            if category != selectedCategory { withMotion { selectedCategory = category } }
+                        }
                         .onChange(of: type) { _, newType in
                             if newType != .expense {
                                 isAnnual = false
@@ -343,7 +351,7 @@ struct AddTransactionView: View {
         }
         return cats.map { c in
             CategoryTile(id: "e\(c.rawValue)", name: c.displayName, icon: c.icon, hex: c.hex,
-                         selected: selectedCategory == c) { selectedCategory = c }
+                         selected: selectedCategory == c) { selectedCategory = c; pickedCategory = true }
         }
     }
 

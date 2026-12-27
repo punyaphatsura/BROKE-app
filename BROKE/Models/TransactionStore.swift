@@ -53,6 +53,31 @@ class TransactionStore: ObservableObject {
         }
     }
 
+    /// Category of the newest expense to this receiver across all months (nil when none).
+    func category(forReceiver receiver: String) -> ExpenseCategory? {
+        Self.category(forReceiver: receiver, in: allTransactions)
+    }
+
+    /// Among past expenses to the same receiver (case/space-insensitive), the most common category when it
+    /// has at least twice as many as the runner-up. `.others` when history exists but no category is that
+    /// clear, nil when there is no history. Past `.others` entries are not counted: they are the unedited
+    /// fallback, not a choice.
+    static func category(forReceiver receiver: String, in transactions: [Transaction]) -> ExpenseCategory? {
+        func key(_ name: String?) -> String? {
+            let k = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return k.isEmpty || k == "-" ? nil : k
+        }
+        guard let target = key(receiver) else { return nil }
+        var counts: [ExpenseCategory: Int] = [:]
+        for tx in transactions where tx.type == .expense && key(tx.receiver) == target {
+            if let category = tx.categoryId, category != .others { counts[category, default: 0] += 1 }
+        }
+        let ranked = counts.sorted { $0.value > $1.value }
+        guard let top = ranked.first else { return nil }
+        let runnerUp = ranked.dropFirst().first?.value ?? 0
+        return top.value >= runnerUp * 2 ? top.key : .others
+    }
+
     func addTransaction(_ transaction: Transaction) {
         allTransactions.append(transaction)
         
