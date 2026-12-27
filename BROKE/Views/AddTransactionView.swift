@@ -513,23 +513,26 @@ struct AddTransactionView: View {
                             .liftTransition()
                     }
 
-                    HStack(spacing: 6) {
-                        if remainingAmount > 0 {
-                            Button(action: addRemainingAmount) {
-                                Text("Add remaining (\(remainingAmount.baht))")
-                                    .font(.jakarta(13, .bold))
-                                    .foregroundStyle(theme.accentText)
-                                    .padding(.horizontal, 12)
-                                    .frame(maxWidth: .infinity, minHeight: 40)
-                                    .overlay(Capsule().strokeBorder(theme.accentText, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
-                            }
-                            .buttonStyle(PressableStyle())
-                            .liftTransition()
+                    if remainingAmount > 0 {
+                        Button(action: addRemainingAmount) {
+                            Text("Add remaining (\(remainingAmount.baht))")
+                                .font(.jakarta(13, .bold))
+                                .foregroundStyle(theme.accentText)
+                                .padding(.horizontal, 12)
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                                .overlay(Capsule().strokeBorder(theme.accentText, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
                         }
+                        .buttonStyle(PressableStyle())
+                        .padding(.top, 12)
+                        .liftTransition()
+                    }
+
+                    HStack(spacing: 6) {
                         PillButton("Paste a list", systemImage: "doc.on.clipboard") { showSubTextInput = true }
                             .matchedTransitionSource(id: "paste", in: ns)
+                        spreadMenu
                     }
-                    .padding(.top, 12)
+                    .padding(.top, 8)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
@@ -538,6 +541,40 @@ struct AddTransactionView: View {
             }
         }
         .motion(Motion.spring, value: remainingAmount > 0)
+    }
+
+    /// Replaces the items with the total in equal monthly parts, one per month from the transaction date.
+    private var spreadMenu: some View {
+        Menu {
+            Section("Replaces the items above") {
+                ForEach(Array(2...12) + [18, 24], id: \.self) { months in
+                    Button("\(months) months") { spreadOverMonths(months) }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "calendar").font(.system(size: 13, weight: .medium))
+                Text("Spread monthly").font(.jakarta(13, .semibold))
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .foregroundStyle(theme.ink)
+            .background(Capsule().fill(theme.pillBg))
+            .contentShape(Capsule())
+        }
+        .disabled((amountValue ?? 0) <= 0)
+    }
+
+    private func spreadOverMonths(_ months: Int) {
+        guard let total = amountValue, total > 0 else { return }
+        withMotion {
+            draftSubTransactions = SubTransaction.spread(total, over: months, from: date, category: selectedCategory).map {
+                DraftSubTransaction(amount: AmountFormula.format($0.amount), category: $0.categoryId, note: $0.note,
+                                    date: $0.date, payment: payment)
+            }
+            unknownCardLabels = []
+        }
+        handleDraftChange()
     }
 
     private func subRow(_ draft: Binding<DraftSubTransaction>) -> some View {

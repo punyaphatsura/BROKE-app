@@ -236,9 +236,20 @@ struct SubTransaction: Identifiable, Codable, Equatable, PaymentStoring {
         spendCategory = try? container.decodeIfPresent(SpendCategory.self, forKey: .spendCategory)
         paidInCash = (try container.decodeIfPresent(Bool.self, forKey: .paidInCash)) ?? false
     }
+
+    /// `amount` in `months` equal items a month apart from `start`, so Analytics counts one part per month
+    /// (e.g. an ฿800 setup fee the provider takes back ฿100 a bill). Split in satang; the first items take the leftover.
+    static func spread(_ amount: Double, over months: Int, from start: Date, category: ExpenseCategory) -> [SubTransaction] {
+        let satang = Int((amount * 100).rounded())
+        return (0..<months).map { i in
+            let part = satang / months + (i < satang % months ? 1 : 0)
+            return SubTransaction(amount: Double(part) / 100, categoryId: category, note: "\(i + 1)/\(months)",
+                                  date: Calendar.current.date(byAdding: .month, value: i, to: start))
+        }
+    }
 }
 
-struct Transaction: Identifiable, Codable, Equatable, PaymentStoring {
+struct Transaction:Identifiable, Codable, Equatable, PaymentStoring {
     var id = UUID()
     var refId: String?
     var amount: Double

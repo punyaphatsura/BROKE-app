@@ -227,3 +227,27 @@ struct FlattenTransactionsTests {
         #expect(september.map(\.amount) == [249])
     }
 }
+
+struct SpreadOverMonthsTests {
+
+    @Test func evenAmount_splitsIntoEqualMonthlyItems() {
+        let items = SubTransaction.spread(800, over: 8, from: gregorianDate(2026, 12, 27), category: .bills)
+        #expect(items.map(\.amount) == Array(repeating: 100, count: 8))
+        #expect(items.map { ymd($0.date) } == [
+            [2026, 12, 27], [2027, 1, 27], [2027, 2, 27], [2027, 3, 27],
+            [2027, 4, 27], [2027, 5, 27], [2027, 6, 27], [2027, 7, 27],
+        ])
+        #expect(items.map(\.note) == ["1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8", "8/8"])
+        #expect(items.allSatisfy { $0.categoryId == .bills })
+    }
+
+    @Test func unevenAmount_keepsTheTotalToTheSatang() {
+        let items = SubTransaction.spread(100, over: 3, from: gregorianDate(2026, 1, 1), category: .others)
+        #expect(items.map(\.amount) == [33.34, 33.33, 33.33])
+    }
+
+    @Test func monthEnd_landsOnTheLastDayOfShorterMonths() {
+        let items = SubTransaction.spread(300, over: 3, from: gregorianDate(2027, 1, 31), category: .bills)
+        #expect(items.map { ymd($0.date) } == [[2027, 1, 31], [2027, 2, 28], [2027, 3, 31]])
+    }
+}
