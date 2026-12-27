@@ -546,7 +546,7 @@ struct HomeView: View {
 
     private func saveTransactionFromSlip(_ slipData: SlipData) {
         viewModel.saveTransactionFromSlip(slipData, into: transactionStore) { data in
-            scannerViewModel.suggestCategory(for: data)
+            transactionStore.category(forReceiver: data.receiver) ?? scannerViewModel.suggestCategory(for: data)
         }
 
         // Refresh list if added transaction belongs to current view
