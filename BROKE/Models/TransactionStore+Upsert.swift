@@ -65,6 +65,7 @@ extension TransactionStore {
                     incomeCategory = .other
                     
                     if catHint.contains("เงินเดือน") { incomeCategory = .salary }
+                    else if catHint.contains("ฟรีแลนซ์") || catHint.lowercased().contains("freelance") { incomeCategory = .freelance }
                     else if catHint.contains("ลงทุน") || catHint.contains("ออมเงิน") { incomeCategory = .investment }
                     else if catHint.contains("ให้คนอื่น") || catHint.contains("บริจาค") { incomeCategory = .gift }
                 }

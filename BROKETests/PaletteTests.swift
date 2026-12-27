@@ -60,4 +60,13 @@ struct PaletteTests {
         #expect(IncomeCategory.salary.hex == "10B26C")
         #expect(IncomeCategory.investment.hex == "0EA5E9")
     }
+
+    /// Raw values are persisted: a new case must not reuse an existing one.
+    @Test func incomeCategoryRawValuesAreStable() {
+        #expect(IncomeCategory.salary.rawValue == "1")
+        #expect(IncomeCategory.investment.rawValue == "2")
+        #expect(IncomeCategory.gift.rawValue == "3")
+        #expect(IncomeCategory.freelance.rawValue == "4")
+        #expect(IncomeCategory.other.rawValue == "-1")
+    }
 }
