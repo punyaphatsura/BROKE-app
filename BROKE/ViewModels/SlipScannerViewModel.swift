@@ -5,13 +5,16 @@
 //  Created by Punyaphat Surakiatkamjorn on 20/4/2568 BE.
 //
 
+import Combine
 import Foundation
 import Photos
 import SwiftUI
 
 class SlipScannerViewModel: NSObject, ObservableObject {
     @Published var isProcessing = false
-    @Published var processedSlipData: SlipData?
+    /// Fires once per newly read slip. A subject, not @Published: Home re-subscribes each time it reappears,
+    /// and a @Published value would replay the last slip and save it again.
+    let slipScanned = PassthroughSubject<SlipData, Never>()
     @Published var errorMessage: String?
     @Published var selectedImage: UIImage?
 
@@ -22,6 +25,8 @@ class SlipScannerViewModel: NSObject, ObservableObject {
     private let slipExtractor = SlipExtractionService()
 
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    /// Main-thread only. A second batch started while one runs would re-read slips not yet marked processed.
+    private var batchRunning = false
     /// Main-thread only. Ensures the credits-depleted overlay fires once per batch, not once per failed slip.
     private var reportedDepleted = false
 
@@ -51,8 +56,6 @@ class SlipScannerViewModel: NSObject, ObservableObject {
         selectedImage = image
         isProcessing = true
         errorMessage = nil
-        processedSlipData = nil
-
         slipExtractor.processSlip(image: image, geminiEnabled: geminiEnabled) { [weak self] slipData in
             DispatchQueue.main.async {
                 self?.isProcessing = false
@@ -62,7 +65,7 @@ class SlipScannerViewModel: NSObject, ObservableObject {
                         slipData.imagePath = asset.localIdentifier
                     }
 
-                    self?.processedSlipData = slipData
+                    self?.slipScanned.send(slipData)
 
                     if let asset = asset {
                         ImageHashManager.shared.markAsProcessed(asset: asset)
@@ -82,6 +85,9 @@ class SlipScannerViewModel: NSObject, ObservableObject {
     // MARK: - Batch Processing
 
     func processBatch(assets: [PHAsset], completion: @escaping (Int) -> Void) {
+        guard !batchRunning else { return }
+        batchRunning = true
+
         // Request background execution time
         backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "BatchSlipProcessing") {
             // End the task if time expires
@@ -100,6 +106,7 @@ class SlipScannerViewModel: NSObject, ObservableObject {
 
             await MainActor.run {
                 self.executeBatchProcessing(assets: assets, currentQuota: startingQuota, retryCount: 0, totalProcessed: 0) { count in
+                    self.batchRunning = false
                     completion(count)
 
                     // End background task when finished
@@ -187,8 +194,8 @@ class SlipScannerViewModel: NSObject, ObservableObject {
                             if var slipData = slipData {
                                 slipData.imagePath = asset.localIdentifier
 
-                                // Updating processedSlipData triggers HomeView to save it
-                                self.processedSlipData = slipData
+                                // HomeView saves each slip it receives
+                                self.slipScanned.send(slipData)
 
                                 ImageHashManager.shared.markAsProcessed(asset: asset)
                                 ImageHashManager.shared.markAsProcessed(image: image)
@@ -277,7 +284,6 @@ class SlipScannerViewModel: NSObject, ObservableObject {
 
     func resetProcessing() {
         isProcessing = false
-        processedSlipData = nil
         errorMessage = nil
         selectedImage = nil
     }
